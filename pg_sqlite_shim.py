@@ -46,26 +46,25 @@ def _init_pool():
         _pool_initialized = True
 
 
-def _get_pg_connection():
-    _init_pool()
-    try:
-        conn = _pool.get_nowait()
-        # Test if connection is alive
-        try:
-            cur = conn.cursor()
-            cur.execute('SELECT 1')
-            cur.fetchone()
-            cur.close()
-            return conn
-        except Exception:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            return _create_pg_connection()
-    except queue.Empty:
-        return _create_pg_connection()
+import threading
+_local = threading.local()
 
+def _get_pg_connection():
+    # Thread တစ်ခုချင်းစီအတွက် ချိတ်ဆက်မှု တစ်ခုပဲ သိမ်းထားမယ် (အရမ်းမြန်)
+    if not hasattr(_local, 'conn') or _local.conn is None:
+        _local.conn = _create_pg_connection()
+    else:
+        # ချိတ်ဆက်မှု အလုပ်လုပ်သေးလား စစ်မယ်
+        try:
+            cur = _local.conn.cursor()
+            cur.execute('SELECT 1')
+            cur.close()
+        except Exception:
+            # ပြတ်သွားရင် အသစ်ပြန်ဆောက်
+            try: _local.conn.close()
+            except: pass
+            _local.conn = _create_pg_connection()
+    return _local.conn
 
 def _return_pg_connection(conn):
     if conn is None:

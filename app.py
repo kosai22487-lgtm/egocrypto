@@ -1,5 +1,5 @@
 import os
-import sqlite3
+import pg_sqlite_shim as sqlite3
 import datetime
 import random
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash, session
@@ -76,7 +76,7 @@ def get_db():
     else:
         conn = sqlite3.connect(DB_NAME)
         conn.row_factory = sqlite3.Row
-        conn.execute('PRAGMA busy_timeout = 30000;')
+#        conn.execute('PRAGMA busy_timeout = 30000;')
         return conn
 
 
