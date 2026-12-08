@@ -18,6 +18,13 @@ app.secret_key = os.environ.get('SECRET_KEY', 'my-super-secret-key-12345')
 
 import os
 DATABASE_URL = os.environ.get('DATABASE_URL', '')
+if not DATABASE_URL:
+    PG_USER = os.environ.get('PG_USER')
+    PG_PASSWORD = os.environ.get('PG_PASSWORD')
+    PG_HOST = os.environ.get('PG_HOST')
+    PG_DB = os.environ.get('PG_DATABASE', 'neondb')
+    if PG_USER and PG_PASSWORD and PG_HOST:
+        DATABASE_URL = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}/{PG_DB}?sslmode=require"
 USE_POSTGRES = bool(DATABASE_URL)
 
 if USE_POSTGRES:
