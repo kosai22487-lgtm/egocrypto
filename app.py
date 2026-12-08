@@ -1,17 +1,6 @@
 import os
 
-try:
-    import psycopg2
-    import psycopg2.extensions
-    
-    def _execute_patch(self, query, vars=None):
-        cur = self.cursor()
-        cur.execute(query, vars)
-        return cur
-        
-    psycopg2.extensions.connection.execute = _execute_patch
-except ImportError:
-    pass
+
 
 import pg_sqlite_shim as sqlite3
 import datetime
@@ -42,6 +31,27 @@ if not DATABASE_URL:
 USE_POSTGRES = bool(DATABASE_URL)
 
 if USE_POSTGRES:
+
+    try:
+        import psycopg2
+        
+        class _DBConnectionWrapper:
+            def __init__(self, conn):
+                self._conn = conn
+            def execute(self, query, vars=None):
+                cur = self._conn.cursor()
+                cur.execute(query, vars)
+                return cur
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+                
+        _orig_connect = psycopg2.connect
+        def _patched_connect(*args, **kwargs):
+            return _DBConnectionWrapper(_orig_connect(*args, **kwargs))
+        psycopg2.connect = _patched_connect
+    except ImportError:
+        pass
+
     import psycopg2
     import psycopg2.extras
     print(f"✅ PostgreSQL mode: {DATABASE_URL.split('@')[-1]}")
