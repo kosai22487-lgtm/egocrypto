@@ -1119,7 +1119,7 @@ def api_withdraw_request():
         return jsonify({'success': False, 'message': 'Insufficient balance'})
 
     # Check for existing pending withdrawal
-    existing_pending = conn.execute('SELECT id FROM withdraw_requests WHERE user_id=? AND status='pending'', (current_user.id,)).fetchone()
+    existing_pending = conn.execute('SELECT id FROM withdraw_requests WHERE user_id=? AND status=\'pending\'', (current_user.id,)).fetchone()
     if existing_pending:
         conn.close()
         return jsonify({'success': False, 'message': 'You already have a pending withdrawal request. Wait for admin approval first.'})
@@ -2159,8 +2159,8 @@ def api_admin_unread_counts():
 
     if admin_role == 'admin':
         max_user_id = conn.execute('SELECT MAX(id) as max_id FROM users').fetchone()['max_id'] or 0
-        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status='pending'').fetchone()['cnt']
-        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status='pending'').fetchone()['cnt']
+        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status=\'pending\'').fetchone()['cnt']
+        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status=\'pending\'').fetchone()['cnt']
         max_chat_id = conn.execute('SELECT MAX(id) as max_id FROM chat_messages').fetchone()['max_id'] or 0
     else:
         # Sub-admin: only their assigned customers
