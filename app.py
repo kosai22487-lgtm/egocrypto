@@ -2166,7 +2166,7 @@ def api_admin_unread_counts():
         # Sub-admin: only their assigned customers
         max_user_id = conn.execute('SELECT MAX(u.id) as max_id FROM users u WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
         pending_deposits = conn.execute("SELECT COUNT(*) as cnt FROM deposit_requests WHERE status='pending' AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)", (admin_id,)).fetchone()['cnt']
-        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status='pending' AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
+        pending_withdrawals = conn.execute("SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status='pending' AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)", (admin_id,)).fetchone()['cnt']
         max_chat_id = conn.execute('SELECT MAX(cm.id) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
 
     conn.close()
