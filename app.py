@@ -1,4 +1,18 @@
 import os
+
+try:
+    import psycopg2
+    import psycopg2.extensions
+    
+    def _execute_patch(self, query, vars=None):
+        cur = self.cursor()
+        cur.execute(query, vars)
+        return cur
+        
+    psycopg2.extensions.connection.execute = _execute_patch
+except ImportError:
+    pass
+
 import pg_sqlite_shim as sqlite3
 import datetime
 import random
