@@ -39,9 +39,7 @@ if USE_POSTGRES:
             def __init__(self, conn):
                 self._conn = conn
             def execute(self, query, vars=None):
-                if vars is not None:
-            query = query.replace('?', '%s')
-        cur = self._conn.cursor()
+                cur = self._conn.cursor()
                 cur.execute(query, vars)
                 return cur
             def __getattr__(self, name):
