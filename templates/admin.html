@@ -304,7 +304,7 @@
   document.addEventListener('DOMContentLoaded', function() {
     loadLeaseStatus();
     if (!countdownInterval) {
-      countdownInterval = setInterval(updateLiveCountdownTick, 1000);
+      countdownInterval = setInterval(updateLiveCountdownTick, 8000);
     }
   });
 })();
@@ -1307,7 +1307,7 @@
         // Initialize
         loadCustomerServiceSettings();
         loadAdminChatMessages();
-        setInterval(loadAdminChatMessages, 3000);
+        setInterval(loadAdminChatMessages, 8000);
     </script>
 
 <script>
@@ -1394,7 +1394,7 @@
 
     // Initial load & poll
     updateChatUserBadges();
-    setInterval(updateChatUserBadges, 5000);
+    setInterval(updateChatUserBadges, 8000);
 })();
 </script>
 
