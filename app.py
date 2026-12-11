@@ -658,7 +658,7 @@ def admin_dashboard():
                     cur.execute('UPDATE users SET balance = MAX(0, balance - ?), usdt_balance = MAX(0, usdt_balance - ?) WHERE id=?', (amt, amt, user_id))
                     cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                                 (user_id, 'withdrawal', -amt, f'Withdrawal ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
+                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
                                 (user_id, 'USDT', -amt, amt))
                 conn.commit()
             except ValueError:
@@ -1062,7 +1062,7 @@ def api_convert():
 
     converted_amount = round((amount * from_price) / to_price, 6)
     conn.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
         (current_user.id, from_coin, -amount, amount)
     )
     conn.execute(
@@ -1780,7 +1780,7 @@ def api_escrow_order():
         return jsonify({'success': False, 'message': 'Insufficient wallet balance.'})
     ensure_wallet_balances(current_user.id)
     cur.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
         (current_user.id, 'USDT', -amount, amount)
     )
     cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) + ? WHERE id=?', (amount, current_user.id))
