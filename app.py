@@ -709,6 +709,7 @@ def admin_dashboard():
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
                     tx_params = (user_id, 'withdrawal', -amt, f'Admin took off ${amt:.2f} USDT', now_str)
 
+                _sync_pg_sequence(cur, 'transactions')
                 try:
                     cur.execute(
                         'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
