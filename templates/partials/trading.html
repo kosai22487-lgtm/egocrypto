@@ -368,7 +368,7 @@ async function resolveTrade(tradeId) {
                 document.getElementById('modalSubtitle').innerText = "Position closed in loss.";
                 iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
                 modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
-                document.getElementById('resPnl').innerHTML = `<span class="text-rose-400 font-bold">-${res.profit_amount.toFixed(2)} USDT (LOSS)</span>`;
+                document.getElementById('resPnl').innerHTML = `<span class="text-rose-400 font-bold">-${Math.abs(Number(res.profit_amount || 0)).toFixed(2)} USDT (LOSS)</span>`;
             }
             fetchBalance();
         }

@@ -69,9 +69,10 @@ class PostgresCursor:
     def _has_id_column(self, table_name):
         if not table_name:
             return False
+        if table_name in TABLES_WITH_ID:
+            return True
         cache = getattr(self._conn, "_id_tables_cache", None)
         if cache is None:
-            cache = set()
             try:
                 chk_cur = self._conn._pg_conn.cursor()
                 chk_cur.execute("""
@@ -79,12 +80,14 @@ class PostgresCursor:
                     FROM information_schema.columns
                     WHERE table_schema = 'public' AND column_name = 'id'
                 """)
-                cache = {row[0] for row in chk_cur.fetchall()}
+                loaded = {row[0] for row in chk_cur.fetchall()}
                 chk_cur.close()
+                if loaded:
+                    self._conn._id_tables_cache = loaded
+                    cache = loaded
             except Exception:
-                cache = set()
-            self._conn._id_tables_cache = cache
-        return table_name in cache
+                cache = None
+        return bool(cache and table_name in cache)
 
     def _translate_sql(self, sql_text):
         stmt = sql_text.strip()
