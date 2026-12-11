@@ -1009,36 +1009,64 @@ def api_wallet_all():
 @login_required
 def api_convert():
     data = request.get_json() or {}
-    from_coin = data.get('from_coin')
-    to_coin = data.get('to_coin')
-    prices = data.get('prices', {})
+    from_coin = str(data.get('from_coin', '')).upper().strip()
+    to_coin = str(data.get('to_coin', '')).upper().strip()
+    prices = data.get('prices', {}) or {}
     try:
         amount = float(data.get('amount', 0))
-    except ValueError:
+    except (TypeError, ValueError):
         return jsonify({'success': False, 'message': 'Invalid amount.'})
-    if amount <= 0 or from_coin == to_coin or not prices:
+    if amount <= 0 or not from_coin or not to_coin or from_coin == to_coin:
         return jsonify({'success': False, 'message': 'Invalid parameters.'})
-    from_price = float(prices.get(from_coin, 0))
-    to_price = float(prices.get(to_coin, 0))
+
+    if from_coin == 'USDT':
+        from_price = 1.0
+    else:
+        from_price = float(prices.get(from_coin.lower(), prices.get(from_coin, 0)) or 0)
+
+    if to_coin == 'USDT':
+        to_price = 1.0
+    else:
+        to_price = float(prices.get(to_coin.lower(), prices.get(to_coin, 0)) or 0)
+
     if from_price <= 0 or to_price <= 0:
         return jsonify({'success': False, 'message': 'Invalid prices.'})
+
     conn = get_db()
-    from_row = conn.execute('SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?', (current_user.id, from_coin)).fetchone()
-    from_balance = from_row['balance'] if from_row else 0.0
+    ensure_wallet_balances(current_user.id)
+    from_row = conn.execute(
+        'SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?',
+        (current_user.id, from_coin)
+    ).fetchone()
+    from_balance = float(from_row['balance'] or 0.0) if from_row else 0.0
     if from_balance < amount:
         conn.close()
         return jsonify({'success': False, 'message': f'Insufficient {from_coin} balance.'})
-    converted_amount = (amount * from_price) / to_price
-    conn.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, from_coin))
-    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
-                 (current_user.id, to_coin, converted_amount, converted_amount))
-    if from_coin == 'USDT':
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
-    if to_coin == 'USDT':
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (converted_amount, current_user.id))
+
+    converted_amount = round((amount * from_price) / to_price, 6)
+    conn.execute(
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
+        (current_user.id, from_coin, -amount, amount)
+    )
+    conn.execute(
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+        (current_user.id, to_coin, converted_amount, converted_amount)
+    )
+    now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    conn.execute(
+        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        (current_user.id, 'convert', converted_amount if to_coin == 'USDT' else -amount,
+         f'Converted {amount} {from_coin} -> {converted_amount:.6f} {to_coin}', now_str)
+    )
     conn.commit()
     conn.close()
-    return jsonify({'success': True, 'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}'})
+    synced_bal = sync_balance(current_user.id)
+    return jsonify({
+        'success': True,
+        'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}',
+        'converted_amount': converted_amount,
+        'new_balance': synced_bal
+    })
 
 
 @app.route('/api/withdraw', methods=['POST'])
@@ -1593,27 +1621,33 @@ def api_resolve_trade_by_id(trade_id):
     else:
         is_win = random.choice([True, False])
 
+    ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
+        cur.execute(
+            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+            (current_user.id, 'USDT', total_payout, total_payout)
+        )
+        cur.execute(
+            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+            (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
+        )
     else:
-        refund_amount = round(invested_usdt - profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
+        cur.execute(
+            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+            (current_user.id, 'trade_loss', -invested_usdt, f'Trade loss -${invested_usdt:.2f}', now_str)
+        )
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
-    user_updated = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    sync_balance(current_user.id)
-    return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
-                    'profit_amount': profit_amount,
-                    'new_balance': round(user_updated['usdt_balance'], 2)})
+    final_bal = sync_balance(current_user.id)
+    return jsonify({
+        'success': True,
+        'result': 'win' if is_win else 'loss',
+        'profit_amount': profit_amount if is_win else -invested_usdt,
+        'new_balance': round(final_bal or 0.0, 2)
+    })
 
 
 
@@ -1647,27 +1681,33 @@ def api_trade_resolve():
     else:
         is_win = random.choice([True, False])
 
+    ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
+        cur.execute(
+            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+            (current_user.id, 'USDT', total_payout, total_payout)
+        )
+        cur.execute(
+            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+            (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
+        )
     else:
-        refund_amount = round(invested_usdt - profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
+        cur.execute(
+            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+            (current_user.id, 'trade_loss', -invested_usdt, f'Trade loss -${invested_usdt:.2f}', now_str)
+        )
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
-    user_updated = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    sync_balance(current_user.id)
-    return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
-                    'profit_amount': profit_amount,
-                    'new_balance': round(user_updated['usdt_balance'], 2)})
+    final_bal = sync_balance(current_user.id)
+    return jsonify({
+        'success': True,
+        'result': 'win' if is_win else 'loss',
+        'profit_amount': profit_amount if is_win else -invested_usdt,
+        'new_balance': round(final_bal or 0.0, 2)
+    })
 
 
 
@@ -1699,15 +1739,25 @@ def api_escrow_order():
     if not user or user['usdt_balance'] < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient wallet balance.'})
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
-    cur.execute('UPDATE users SET escrow_balance = escrow_balance + ? WHERE id=?', (amount, current_user.id))
+    ensure_wallet_balances(current_user.id)
+    cur.execute(
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
+        (current_user.id, 'USDT', -amount, amount)
+    )
+    cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) + ? WHERE id=?', (amount, current_user.id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now))
+    cur.execute(
+        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now)
+    )
     conn.commit()
     conn.close()
-    return jsonify({'success': True, 'message': 'Escrow order placed successfully!'})
+    final_bal = sync_balance(current_user.id)
+    return jsonify({
+        'success': True,
+        'message': 'Escrow order placed successfully!',
+        'new_balance': round(final_bal or 0.0, 2)
+    })
 
 
 @app.route('/api/transactions')
@@ -1801,15 +1851,25 @@ def api_escrow_withdraw():
     if not user or user['escrow_balance'] < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient escrow balance.'})
-    cur.execute('UPDATE users SET escrow_balance = escrow_balance - ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
+    ensure_wallet_balances(current_user.id)
+    cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) - ? WHERE id=?', (amount, current_user.id))
+    cur.execute(
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+        (current_user.id, 'USDT', amount, amount)
+    )
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now))
+    cur.execute(
+        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now)
+    )
     conn.commit()
     conn.close()
-    return jsonify({'success': True, 'message': f'{amount} USDT moved back to main wallet!'})
+    final_bal = sync_balance(current_user.id)
+    return jsonify({
+        'success': True,
+        'message': f'{amount} USDT moved back to main wallet!',
+        'new_balance': round(final_bal or 0.0, 2)
+    })
 
 @app.route('/<page>')
 @login_required
