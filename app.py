@@ -652,7 +652,7 @@ def admin_dashboard():
                     cur.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amt, amt, user_id))
                     cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                                 (user_id, 'deposit', amt, f'Deposit of ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
                                 (user_id, 'USDT', amt, amt))
                 elif action == 'withdraw':
                     cur.execute('UPDATE users SET balance = MAX(0, balance - ?), usdt_balance = MAX(0, usdt_balance - ?) WHERE id=?', (amt, amt, user_id))
@@ -903,7 +903,7 @@ def admin_approve_deposit(req_id):
     amount = req['amount']
     coin = req['coin']
     conn.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amount, amount, user_id))
-    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
                  (user_id, coin, amount, amount))
     conn.execute('UPDATE deposit_requests SET status = ? WHERE id=?', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1066,7 +1066,7 @@ def api_convert():
         (current_user.id, from_coin, -amount, amount)
     )
     conn.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
         (current_user.id, to_coin, converted_amount, converted_amount)
     )
     now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1646,7 +1646,7 @@ def api_resolve_trade_by_id(trade_id):
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
         cur.execute(
-            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
             (current_user.id, 'USDT', total_payout, total_payout)
         )
         cur.execute(
@@ -1706,7 +1706,7 @@ def api_trade_resolve():
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
         cur.execute(
-            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
             (current_user.id, 'USDT', total_payout, total_payout)
         )
         cur.execute(
@@ -1875,7 +1875,7 @@ def api_escrow_withdraw():
     ensure_wallet_balances(current_user.id)
     cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) - ? WHERE id=?', (amount, current_user.id))
     cur.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
         (current_user.id, 'USDT', amount, amount)
     )
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')

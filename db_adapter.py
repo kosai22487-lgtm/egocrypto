@@ -155,14 +155,14 @@ class PostgresCursor:
                 self._cur.execute(translated)
 
             if "RETURNING id" in translated.upper():
-                try:
-                    row = self._cur.fetchone()
-                    if row is not None:
-                        val = row["id"] if ("id" in row.keys() if hasattr(row, "keys") else False) else row[0]
-                        if val is not None:
-                            self.lastrowid = int(val)
-                except Exception:
-                    pass
+                row = self._cur.fetchone()
+                if row is not None:
+                    if hasattr(row, "keys") and "id" in row.keys():
+                        val = row["id"]
+                    else:
+                        val = row[0]
+                    if val is not None:
+                        self.lastrowid = int(val)
         except Exception:
             try:
                 self._conn._pg_conn.rollback()

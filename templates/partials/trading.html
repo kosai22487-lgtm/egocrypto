@@ -361,7 +361,20 @@ async function resolveTrade(tradeId) {
     }
     try {
         const resp = await fetch(`/api/resolve-trade/${tradeId}`, { method: 'POST' });
-        const res = await resp.json();
+        let res = null;
+        try {
+            res = await resp.json();
+        } catch (_parseErr) {
+            res = null;
+        }
+        if (!resp.ok) {
+            activeTradeId = null;
+            document.getElementById('modalTitle').innerText = "Settlement Failed";
+            document.getElementById('modalSubtitle').innerText = (res && res.message) ? res.message : `Server error (${resp.status}) while settling trade.`;
+            if (iconContainer) iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
+            if (modalIcon) modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
+            return;
+        }
         if (resp.ok && res.success) {
             activeTradeId = null;
             document.getElementById('modalTitle').innerText = "Trade Closed Successfully";
