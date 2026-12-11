@@ -142,12 +142,12 @@ def send_verification_email(to_email, code):
 
 
 def init_db():
+    import os
     conn = get_db()
     cur = conn.cursor()
-    
+    is_pg = bool(os.environ.get("DATABASE_URL", "").strip())
 
-    
-    cur.execute('''CREATE TABLE IF NOT EXISTS active_plans (
+    cur.execute("""CREATE TABLE IF NOT EXISTS active_plans (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         plan_name TEXT,
@@ -159,35 +159,9 @@ def init_db():
         status TEXT DEFAULT 'active',
         total_income REAL DEFAULT 0.0,
         created_at TEXT
-    )''')
+    )""")
 
-
-    # Add professional profile fields if not exist
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN real_name TEXT DEFAULT ''")
-    except:
-        pass
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''")
-    except:
-        pass
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN city TEXT DEFAULT ''")
-    except:
-        pass
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN country TEXT DEFAULT ''")
-    except:
-        pass
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN profile_pic TEXT DEFAULT ''")
-    except:
-        pass
-
-    cur.execute('PRAGMA journal_mode=WAL;')
-    cur.fetchall()
-
-    cur.execute('''CREATE TABLE IF NOT EXISTS users (
+    cur.execute("""CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT UNIQUE NOT NULL,
         email TEXT UNIQUE NOT NULL,
@@ -203,15 +177,15 @@ def init_db():
         last_online TEXT DEFAULT '',
         deposit_limit REAL DEFAULT 10000.0,
         withdraw_limit REAL DEFAULT 5000.0
-    )''')
+    )""")
 
-    # escrow_balance column ထည့်ပါ (ရှိပြီးသား DB တွေအတွက်)
-    try:
-        cur.execute("ALTER TABLE users ADD COLUMN escrow_balance REAL DEFAULT 0.0")
-    except:
-        pass
-
-    for col_name, col_def in [
+    extra_user_cols = [
+        ("escrow_balance", "REAL DEFAULT 0.0"),
+        ("real_name", "TEXT DEFAULT ''"),
+        ("phone", "TEXT DEFAULT ''"),
+        ("city", "TEXT DEFAULT ''"),
+        ("country", "TEXT DEFAULT ''"),
+        ("profile_pic", "TEXT DEFAULT ''"),
         ("account_status", "TEXT DEFAULT 'active'"),
         ("assigned_admin_id", "INTEGER DEFAULT 0"),
         ("passcode_hash", "TEXT DEFAULT ''"),
@@ -233,18 +207,42 @@ def init_db():
         ("kyc_id_back_path", "TEXT DEFAULT ''"),
         ("kyc_selfie_path", "TEXT DEFAULT ''"),
         ("referral_code", "TEXT DEFAULT ''"),
-    ]:
+        ("twofa_enabled", "INTEGER DEFAULT 0"),
+        ("register_date", "TEXT DEFAULT ''"),
+        ("created_at", "TEXT DEFAULT ''"),
+    ]
+    for col_name, col_def in extra_user_cols:
         try:
-            sql = "ALTER TABLE users ADD COLUMN " + col_name + " " + col_def
-            cur.execute(sql)
-        except:
+            if is_pg:
+                cur.execute(f'ALTER TABLE users ADD COLUMN IF NOT EXISTS "{col_name}" {col_def}')
+            else:
+                cur.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
+        except Exception:
             pass
 
+    if is_pg:
+        try:
+            cur.execute("""
+                SELECT setval(
+                    pg_get_serial_sequence('users', 'id'),
+                    GREATEST(COALESCE((SELECT MAX(id) FROM users), 87421), 87421),
+                    true
+                )
+            """)
+        except Exception:
+            pass
+    else:
+        try:
+            cur.execute("PRAGMA journal_mode=WAL;")
+            cur.fetchall()
+            cur.execute(
+                "INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 "
+                "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')"
+            )
+        except Exception:
+            pass
 
-    # Set user ID starting from 87422
-    cur.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')")
-
-    cur.execute('''CREATE TABLE IF NOT EXISTS trades (
+    cur.execute("""CREATE TABLE IF NOT EXISTS trades (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         symbol TEXT,
@@ -256,39 +254,39 @@ def init_db():
         status TEXT DEFAULT 'pending',
         result TEXT DEFAULT 'pending',
         created_at TEXT
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS admin_settings (
+    cur.execute("""CREATE TABLE IF NOT EXISTS admin_settings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER UNIQUE,
         forced_result TEXT DEFAULT 'auto'
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS transactions (
+    cur.execute("""CREATE TABLE IF NOT EXISTS transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         type TEXT,
         amount REAL,
         description TEXT,
         created_at TEXT
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS wallet_balances (
+    cur.execute("""CREATE TABLE IF NOT EXISTS wallet_balances (
         user_id INTEGER,
         coin TEXT,
         balance REAL DEFAULT 0.0,
         PRIMARY KEY (user_id, coin)
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS deposit_addresses (
+    cur.execute("""CREATE TABLE IF NOT EXISTS deposit_addresses (
         coin TEXT PRIMARY KEY,
         address TEXT NOT NULL
-    )''')
-    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("BTC", "bc1qvzxcctt3kd6kvjqdg24rqfzytdncyc4hul8g46")')
-    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("ETH", "0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74")')
-    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("USDT", "0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74")')
+    )""")
+    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('BTC', 'bc1qvzxcctt3kd6kvjqdg24rqfzytdncyc4hul8g46')")
+    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('ETH', '0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74')")
+    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('USDT', '0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74')")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS deposit_requests (
+    cur.execute("""CREATE TABLE IF NOT EXISTS deposit_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         amount REAL,
@@ -296,9 +294,9 @@ def init_db():
         tx_hash TEXT,
         status TEXT DEFAULT 'pending',
         created_at TEXT
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS withdraw_requests (
+    cur.execute("""CREATE TABLE IF NOT EXISTS withdraw_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         amount REAL,
@@ -306,36 +304,36 @@ def init_db():
         coin TEXT DEFAULT 'USDT',
         status TEXT DEFAULT 'pending',
         created_at TEXT
-    )''')
+    )""")
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS settings (
+    cur.execute("""CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT DEFAULT ''
-    )''')
-    cur.execute('''CREATE TABLE IF NOT EXISTS referral_codes (
+    )""")
+
+    cur.execute("""CREATE TABLE IF NOT EXISTS referral_codes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE NOT NULL,
         admin_id INTEGER,
         active INTEGER DEFAULT 1,
         created_at TEXT
-    )''')
-    cur.execute('''CREATE TABLE IF NOT EXISTS chat_messages (
+    )""")
+
+    cur.execute("""CREATE TABLE IF NOT EXISTS chat_messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         sender TEXT,
         message TEXT,
         created_at TEXT
-    )''')
-    cur.execute('''CREATE TABLE IF NOT EXISTS admin_chat_seen (
+    )""")
+
+    cur.execute("""CREATE TABLE IF NOT EXISTS admin_chat_seen (
         user_id INTEGER PRIMARY KEY,
         last_seen_chat_id INTEGER DEFAULT 0
-    )''')
+    )""")
 
     conn.commit()
     conn.close()
-
-
-
 import time
 from datetime import datetime, timedelta
 import smtplib
@@ -2738,7 +2736,14 @@ def api_withdraw_lock_status():
     return jsonify({'success': True, 'enabled': enabled})
 
 
-#if __name__ == '__main__':
+#def _safe_startup_init():
+    try:
+        init_db()
+    except Exception as exc:
+        print(f"Startup init_db notice: {exc}")
+
+_safe_startup_init()
+
 #    init_db()
 #    from waitress import serve
 #    serve(app, host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))

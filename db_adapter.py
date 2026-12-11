@@ -1,80 +1,171 @@
 import os
+import re
 import sqlite3
 import psycopg2
 import psycopg2.extras
-import re
+
+
+TABLES_WITH_ID = (
+    "users",
+    "active_plans",
+    "trades",
+    "admin_settings",
+    "transactions",
+    "deposit_requests",
+    "withdraw_requests",
+    "referral_codes",
+    "chat_messages",
+    "bank_accounts",
+    "debit_cards",
+)
+
+
+def _rewrite_insert_or_replace(sql_text):
+    """Convert SQLite INSERT OR REPLACE INTO <tbl> (...) VALUES (...) into PostgreSQL ON CONFLICT DO UPDATE."""
+    match = re.match(
+        r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+([a-zA-Z0-9_\"\.]+)\s*\(([^)]+)\)\s*VALUES\s*\((.+)\)\s*;?\s*$",
+        sql_text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not match:
+        return None
+
+    raw_table, raw_cols, raw_vals = match.groups()
+    clean_table = raw_table.strip().strip('"').split(".")[-1].lower()
+    cols = [c.strip().strip('"') for c in raw_cols.split(",")]
+    col_sql = ", ".join(f'"{c}"' for c in cols)
+    base_sql = f'INSERT INTO "{clean_table}" ({col_sql}) VALUES ({raw_vals.strip()})'
+
+    conflict_map = {
+        "settings": ["key"],
+        "admin_chat_seen": ["user_id"],
+        "admin_settings": ["user_id"],
+        "deposit_addresses": ["coin"],
+    }
+    conflict_cols = conflict_map.get(clean_table)
+    if not conflict_cols:
+        return f"{base_sql} ON CONFLICT DO NOTHING"
+
+    conflict_target = ", ".join(f'"{c}"' for c in conflict_cols)
+    update_cols = [c for c in cols if c.lower() not in {x.lower() for x in conflict_cols}]
+    if not update_cols:
+        return f"{base_sql} ON CONFLICT ({conflict_target}) DO NOTHING"
+
+    assignments = ", ".join(f'"{c}" = EXCLUDED."{c}"' for c in update_cols)
+    return f"{base_sql} ON CONFLICT ({conflict_target}) DO UPDATE SET {assignments}"
+
 
 class PostgresCursor:
     def __init__(self, conn):
         self._conn = conn
         self._cur = conn._pg_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        self._pragma_mode = False
         self.lastrowid = None
 
-    def execute(self, sql, params=None):
-        sql = sql.strip()
-        upper = sql.upper()
-        
-        # Translate SQLite syntax to Postgres
-        sql = sql.replace('?', '%s')
-        sql = re.sub(r'INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT', 'SERIAL PRIMARY KEY', sql, flags=re.IGNORECASE)
-        sql = re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO', 'INSERT INTO', sql, flags=re.IGNORECASE)
-        sql = re.sub(r'INSERT\s+OR\s+IGNORE\s+INTO', 'INSERT INTO', sql, flags=re.IGNORECASE)
-        
-        # Ignore PRAGMA commands
-        if upper.startswith('PRAGMA'):
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    def _translate_sql(self, sql_text):
+        stmt = sql_text.strip()
+        upper = stmt.upper()
+
+        if upper.startswith("PRAGMA"):
+            return None, True
+
+        # Convert INSERT OR REPLACE first before generic INSERT translations
+        if re.match(r"^\s*INSERT\s+OR\s+REPLACE\s+INTO", stmt, flags=re.IGNORECASE):
+            rewritten = _rewrite_insert_or_replace(stmt)
+            if rewritten:
+                stmt = rewritten.replace("?", "%s")
+                return stmt, False
+
+        # Convert INSERT OR IGNORE INTO -> INSERT INTO ... ON CONFLICT DO NOTHING
+        has_or_ignore = bool(re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", stmt, flags=re.IGNORECASE))
+        stmt = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", stmt, flags=re.IGNORECASE)
+        stmt = re.sub(r"\bINSERT\s+OR\s+REPLACE\s+INTO\b", "INSERT INTO", stmt, flags=re.IGNORECASE)
+
+        # Convert SQLite AUTOINCREMENT -> PostgreSQL BIGSERIAL
+        stmt = re.sub(
+            r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b",
+            "BIGSERIAL PRIMARY KEY",
+            stmt,
+            flags=re.IGNORECASE,
+        )
+
+        # Convert SQLite parameter placeholder ? -> %s
+        stmt = stmt.replace("?", "%s")
+
+        clean_no_semi = stmt.rstrip().rstrip(";").strip()
+        clean_upper = clean_no_semi.upper()
+        is_insert = clean_upper.startswith("INSERT")
+
+        if is_insert:
+            tbl_match = re.match(r"^INSERT\s+INTO\s+([a-zA-Z0-9_\"\.]+)", clean_no_semi, flags=re.IGNORECASE)
+            table_name = tbl_match.group(1).strip('"').split(".")[-1].lower() if tbl_match else ""
+
+            if has_or_ignore and "ON CONFLICT" not in clean_upper:
+                clean_no_semi = f"{clean_no_semi} ON CONFLICT DO NOTHING"
+                clean_upper = clean_no_semi.upper()
+
+            if (
+                table_name in TABLES_WITH_ID
+                and "RETURNING" not in clean_upper
+                and "ON CONFLICT" not in clean_upper
+            ):
+                clean_no_semi = f"{clean_no_semi} RETURNING id"
+
+        return clean_no_semi, False
+
+    def execute(self, sql_text, params=None):
+        self.lastrowid = None
+        translated, is_pragma = self._translate_sql(sql_text)
+        self._pragma_mode = is_pragma
+
+        if is_pragma or translated is None:
             return self
 
-        is_insert = upper.startswith('INSERT')
-        
-        # Handle ON CONFLICT for INSERT OR REPLACE
-        if is_insert and 'ON CONFLICT' not in upper:
-            if 'INSERT INTO settings' in sql or 'INSERT INTO admin_settings' in sql or 'INSERT INTO deposit_addresses' in sql:
-                if 'key' in sql:
-                    sql = sql.rstrip().rstrip(';') + ' ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value'
-                elif 'user_id' in sql and 'forced_result' in sql:
-                    sql = sql.rstrip().rstrip(';') + ' ON CONFLICT (user_id) DO UPDATE SET forced_result = EXCLUDED.forced_result'
-                elif 'coin' in sql:
-                    sql = sql.rstrip().rstrip(';') + ' ON CONFLICT (coin) DO UPDATE SET address = EXCLUDED.address'
-
-        # Add RETURNING id if it's a standard INSERT
-        if is_insert and 'RETURNING' not in upper and 'ON CONFLICT' not in upper:
-            no_id_tables = ['user_profiles', 'passcodes', 'deposit_addresses', 'settings', 'chat_read_status', 'wishlist', 'admin_settings']
-            if not any(t in sql.lower() for t in no_id_tables):
-                sql = sql.rstrip().rstrip(';') + ' RETURNING id'
-
         try:
-            if params:
-                self._cur.execute(sql, params)
+            if params is not None:
+                self._cur.execute(translated, params)
             else:
-                self._cur.execute(sql)
+                self._cur.execute(translated)
 
-            if is_insert and 'RETURNING' in sql:
+            if "RETURNING id" in translated.upper():
                 try:
                     row = self._cur.fetchone()
-                    if row: self.lastrowid = row[0]
-                except:
+                    if row and row[0] is not None:
+                        self.lastrowid = row[0]
+                except Exception:
                     pass
-        except Exception as e:
-            # On error, rollback the connection to avoid aborted states
+        except Exception:
             try:
                 self._conn._pg_conn.rollback()
                 self._cur = self._conn._pg_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
-            except:
+            except Exception:
                 pass
-            raise e
+            raise
+
         return self
 
     def fetchone(self):
+        if self._pragma_mode:
+            return None
         return self._cur.fetchone()
 
     def fetchall(self):
+        if self._pragma_mode:
+            return []
         return self._cur.fetchall()
 
     def __iter__(self):
+        if self._pragma_mode:
+            return iter([])
         return iter(self._cur)
 
     def close(self):
         self._cur.close()
+
 
 class PostgresConnection:
     def __init__(self, db_url):
@@ -84,10 +175,9 @@ class PostgresConnection:
     def cursor(self):
         return PostgresCursor(self)
 
-    def execute(self, sql, params=None):
+    def execute(self, sql_text, params=None):
         cur = self.cursor()
-        cur.execute(sql, params)
-        return cur
+        return cur.execute(sql_text, params)
 
     def commit(self):
         self._pg_conn.commit()
@@ -109,13 +199,14 @@ class PostgresConnection:
             self.rollback()
         else:
             self.commit()
+        self.close()
+
 
 def get_db_connection():
-    DATABASE_URL = os.environ.get('DATABASE_URL')
-    if DATABASE_URL:
-        return PostgresConnection(DATABASE_URL)
-    else:
-        # Fallback to SQLite for local testing
-        conn = sqlite3.connect('egocrypto.db')
-        conn.row_factory = sqlite3.Row
-        return conn
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if database_url:
+        return PostgresConnection(database_url)
+
+    conn = sqlite3.connect("egocrypto.db", timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    return conn
