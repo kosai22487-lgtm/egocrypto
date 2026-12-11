@@ -1642,6 +1642,10 @@ def api_resolve_trade_by_id(trade_id):
     else:
         is_win = random.choice([True, False])
 
+    roi_rate = float(trade['profit_percent'] or 0.0) / 100.0
+    loss_amount = round(invested_usdt * roi_rate, 2)
+    loss_refund = round(max(0.0, invested_usdt - loss_amount), 2)
+
     ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
@@ -1654,9 +1658,14 @@ def api_resolve_trade_by_id(trade_id):
             (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
         )
     else:
+        if loss_refund > 0:
+            cur.execute(
+                'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
+                (current_user.id, 'USDT', loss_refund, loss_refund)
+            )
         cur.execute(
             'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_loss', -invested_usdt, f'Trade loss -${invested_usdt:.2f}', now_str)
+            (current_user.id, 'trade_loss', -loss_amount, f'Trade loss -${loss_amount:.2f} ({trade["profit_percent"]}%)', now_str)
         )
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
@@ -1666,7 +1675,7 @@ def api_resolve_trade_by_id(trade_id):
     return jsonify({
         'success': True,
         'result': 'win' if is_win else 'loss',
-        'profit_amount': profit_amount if is_win else -invested_usdt,
+        'profit_amount': profit_amount if is_win else -loss_amount,
         'new_balance': round(final_bal or 0.0, 2)
     })
 
@@ -1702,6 +1711,10 @@ def api_trade_resolve():
     else:
         is_win = random.choice([True, False])
 
+    roi_rate = float(trade['profit_percent'] or 0.0) / 100.0
+    loss_amount = round(invested_usdt * roi_rate, 2)
+    loss_refund = round(max(0.0, invested_usdt - loss_amount), 2)
+
     ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
@@ -1714,9 +1727,14 @@ def api_trade_resolve():
             (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
         )
     else:
+        if loss_refund > 0:
+            cur.execute(
+                'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
+                (current_user.id, 'USDT', loss_refund, loss_refund)
+            )
         cur.execute(
             'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_loss', -invested_usdt, f'Trade loss -${invested_usdt:.2f}', now_str)
+            (current_user.id, 'trade_loss', -loss_amount, f'Trade loss -${loss_amount:.2f} ({trade["profit_percent"]}%)', now_str)
         )
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
@@ -1726,7 +1744,7 @@ def api_trade_resolve():
     return jsonify({
         'success': True,
         'result': 'win' if is_win else 'loss',
-        'profit_amount': profit_amount if is_win else -invested_usdt,
+        'profit_amount': profit_amount if is_win else -loss_amount,
         'new_balance': round(final_bal or 0.0, 2)
     })
 
