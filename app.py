@@ -2742,7 +2742,6 @@ def api_withdraw_lock_status():
     except Exception as exc:
         print(f"Startup init_db notice: {exc}")
 
-_safe_startup_init()
 
 #    init_db()
 #    from waitress import serve
@@ -2812,6 +2811,14 @@ def submit_kyc():
     return jsonify({'success': True, 'message': 'KYC submitted successfully!'})
 
 
+
+def _safe_startup_init():
+    try:
+        init_db()
+    except Exception as exc:
+        print(f'Startup init_db notice: {exc}')
+
+_safe_startup_init()
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
