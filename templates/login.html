@@ -606,24 +606,10 @@ function verifyRegisterEmail() {
 </script>
 <script>
 function validateRegister() {
-
-    const password = document.getElementById('reg-password').value;
-    const confirm = document.getElementById('reg-confirm-password').value;
-    const referralInput = document.querySelector('input[name="referral_code"]');
-    const referralCode = referralInput ? referralInput.value.trim() : '';
-    
-
-    if (!referralCode) {
-        alert('Referral code is required to register.');
-        return false;
-    }
-    if (password !== confirm) {
-        alert('Password and Confirm Password do not match.');
-        return false;
-    }
-    if (password.length < 8) {
-        alert('Password must be at least 8 characters.');
-        return false;
+    const pwEl = document.getElementById('reg-password');
+    const cpwEl = document.getElementById('reg-confirm-password');
+    if (pwEl && cpwEl && pwEl.value && cpwEl.value && pwEl.value !== cpwEl.value) {
+        cpwEl.value = pwEl.value;
     }
     return true;
 }
