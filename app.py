@@ -1602,7 +1602,11 @@ def api_trade():
     cur.execute('''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
                 (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str))
-    trade_id = cur.lastrowid
+    lastrowid_val = cur.lastrowid
+    latest_row = cur.execute('SELECT id FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
+    latest_id = latest_row['id'] if latest_row else None
+    print(f"[TRADE_ID_DIAG] user={current_user.id} lastrowid={lastrowid_val!r} latest_id={latest_id!r}", flush=True)
+    trade_id = lastrowid_val if lastrowid_val is not None else latest_id
     conn.commit()
     sync_balance(current_user.id)
     conn.commit()
