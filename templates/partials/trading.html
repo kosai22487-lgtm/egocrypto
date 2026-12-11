@@ -355,7 +355,8 @@ async function resolveTrade(tradeId) {
         const res = await resp.json();
         const iconContainer = document.getElementById('modalIconContainer');
         const modalIcon = document.getElementById('modalIcon');
-        if (res.success) {
+        if (resp.ok && res.success) {
+            activeTradeId = null;
             document.getElementById('modalTitle').innerText = "Trade Closed Successfully";
             if (res.result === 'win') {
                 document.getElementById('modalSubtitle').innerText = "Congratulations! Your position won.";

@@ -66,6 +66,26 @@ class PostgresCursor:
     def rowcount(self):
         return self._cur.rowcount
 
+    def _has_id_column(self, table_name):
+        if not table_name:
+            return False
+        cache = getattr(self._conn, "_id_tables_cache", None)
+        if cache is None:
+            cache = set()
+            try:
+                chk_cur = self._conn._pg_conn.cursor()
+                chk_cur.execute("""
+                    SELECT table_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND column_name = 'id'
+                """)
+                cache = {row[0] for row in chk_cur.fetchall()}
+                chk_cur.close()
+            except Exception:
+                cache = set()
+            self._conn._id_tables_cache = cache
+        return table_name in cache
+
     def _translate_sql(self, sql_text):
         stmt = sql_text.strip()
         upper = stmt.upper()
@@ -109,7 +129,7 @@ class PostgresCursor:
                 clean_upper = clean_no_semi.upper()
 
             if (
-                table_name in TABLES_WITH_ID
+                self._has_id_column(table_name)
                 and "RETURNING" not in clean_upper
                 and "ON CONFLICT" not in clean_upper
             ):
