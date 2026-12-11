@@ -3001,6 +3001,17 @@ def _safe_startup_init():
 
 _safe_startup_init()
 
+# === ADMIN 405 HANDLER START ===
+@app.errorhandler(405)
+def handle_method_not_allowed(e):
+    path = request.path or ""
+    if path.startswith("/api/"):
+        return jsonify({"ok": False, "error": "Method not allowed"}), 405
+    if path.startswith("/admin") and session.get("is_admin_logged"):
+        return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("admin_login_page")) if path.startswith("/admin") else ("Method Not Allowed", 405)
+# === ADMIN 405 HANDLER END ===
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
