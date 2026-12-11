@@ -652,9 +652,6 @@ def admin_dashboard():
                 assigned = conn.execute('SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
                 if not assigned or assigned['assigned_admin_id'] != admin_id:
                     conn.close()
-                    
-        conn.commit()
-        return redirect(url_for('admin_dashboard'))
 
         if action in ['deposit', 'withdraw']:
             try:
