@@ -292,15 +292,15 @@ function verifyRegisterEmail() {
                 <button onclick="showHero()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-2xl"></i></button>
             </div>
             <p class="auth-subtitle">Welcome back to Egocrypto.</p>
-            <form method="POST" action="/login" class="space-y-2">
+            <form method="POST" action="/login" class="space-y-2" novalidate>
                 <div>
                     <label class="auth-label">Username</label>
-                    <input type="text" name="username" required class="auth-input" placeholder="Enter username">
+                    <input type="text" name="username" class="auth-input" placeholder="Enter username">
                 </div>
                 <div>
                     <label class="auth-label">Password</label>
                     <div class="relative">
-                        <input type="password" id="login-password" name="password" required class="auth-input pr-[70px]" placeholder="••••••••">
+                        <input type="password" id="login-password" name="password" class="auth-input pr-[70px]" placeholder="••••••••">
                         <button type="button" onclick="togglePassword('login-password', this)" class="show-password-btn-login absolute right-2 top-2.5">Show</button>
                     </div>
                 </div>
@@ -334,32 +334,32 @@ function verifyRegisterEmail() {
                     <label class="reg-label">Phone Number</label>
                     <div class="flex items-end gap-3 mb-0.5">
                         <div id="phone-prefix" class="w-16 bg-[#10121C] rounded-xl py-3 text-white text-sm border border-[#29304B] text-center font-medium">+1</div>
-                        <input type="tel" name="phone" class="reg-input flex-1" placeholder="Phone number" required>
-                    <input type="text" name="referral_code" class="reg-input flex-1 mt-2" placeholder="Referral Code" required>
+                        <input type="tel" name="phone" class="reg-input flex-1" placeholder="Phone number">
+                    <input type="text" name="referral_code" class="reg-input flex-1 mt-2" placeholder="Referral Code">
                     </div>
                 </div>
                 <div>
                     <label class="reg-label">Email</label>
-                    <input type="email" name="email" id="reg-email" class="reg-input" placeholder="you@email.com" required>
+                    <input type="email" name="email" id="reg-email" class="reg-input" placeholder="you@email.com">
                   
                   
                   
                 </div>
                 <div>
                     <label class="reg-label">Username</label>
-                    <input type="text" name="username" class="reg-input" placeholder="your username" required>
+                    <input type="text" name="username" class="reg-input" placeholder="your username">
                 </div>
                 <div>
                     <label class="reg-label">Password</label>
                     <div class="relative">
-                        <input type="password" id="reg-password" name="password" class="reg-input pr-[75px]" placeholder="......" required>
+                        <input type="password" id="reg-password" name="password" class="reg-input pr-[75px]" placeholder="......">
                         <button type="button" onclick="togglePassword('reg-password', this)" class="show-password-btn-reg absolute right-2 top-2.5">Show</button>
                     </div>
                 </div>
                 <div>
                     <label class="reg-label">Confirm Password</label>
                     <div class="relative">
-                        <input type="password" id="reg-confirm-password" name="confirm_password" class="reg-input pr-[75px]" placeholder="......" required>
+                        <input type="password" id="reg-confirm-password" name="confirm_password" class="reg-input pr-[75px]" placeholder="......">
                         <button type="button" onclick="togglePassword('reg-confirm-password', this)" class="show-password-btn-reg absolute right-2 top-2.5">Show</button>
                     </div>
                 </div>
