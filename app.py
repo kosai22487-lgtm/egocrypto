@@ -333,6 +333,8 @@ def init_db():
         last_seen_chat_id INTEGER DEFAULT 0
     )""")
 
+    if hasattr(conn, "sync_sequences"):
+        conn.sync_sequences()
     conn.commit()
     conn.close()
 import time
