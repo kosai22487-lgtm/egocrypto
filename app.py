@@ -852,6 +852,9 @@ def admin_dashboard():
     settings = {row['key']: row['value'] for row in conn.execute('SELECT key, value FROM settings').fetchall()}
 
     conn.close()
+    if request.method == 'POST':
+        return redirect(url_for('admin_dashboard'))
+
     return render_template('admin.html',
                            users=users,
                            addresses=addresses,
@@ -3001,16 +3004,7 @@ def _safe_startup_init():
 
 _safe_startup_init()
 
-# === ADMIN 405 HANDLER START ===
-@app.errorhandler(405)
-def handle_method_not_allowed(e):
-    path = request.path or ""
-    if path.startswith("/api/"):
-        return jsonify({"ok": False, "error": "Method not allowed"}), 405
-    if path.startswith("/admin") and session.get("is_admin_logged"):
-        return redirect(url_for("admin_dashboard"))
-    return redirect(url_for("admin_login_page")) if path.startswith("/admin") else ("Method Not Allowed", 405)
-# === ADMIN 405 HANDLER END ===
+
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
