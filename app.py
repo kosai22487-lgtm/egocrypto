@@ -102,19 +102,8 @@ def sync_balance(user_id):
 
 
 def get_db():
-    if USE_POSTGRES:
-        conn = psycopg2.connect(DATABASE_URL)
-        conn.cursor_factory = psycopg2.extras.DictCursor
-        return conn
-    else:
-        conn = sqlite3.connect(DB_NAME)
-        conn.row_factory = sqlite3.Row
-#        conn.execute('PRAGMA busy_timeout = 30000;')
-        return conn
-
-
-
-
+    from db_adapter import get_db_connection
+    return get_db_connection()
 def is_assigned_to_admin(conn, user_id, admin_id, admin_role):
     if admin_role == 'admin':
         return True
