@@ -949,16 +949,21 @@ def admin_reject_withdraw(req_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    # Refund balance since it was deducted on submission
-    req = conn.execute('SELECT user_id, amount, coin, status FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
-    if req and req['status'] == 'pending':
-        coin = req['coin'] or 'USDT'
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
-        conn.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], coin))
-        conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
-    sync_balance(req['user_id'])
-    conn.commit()
-    conn.close()
+    uid_to_sync = None
+    try:
+        # Refund balance since it was deducted on submission
+        req = conn.execute('SELECT user_id, amount, coin, status FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
+        if req and req['status'] == 'pending':
+            uid_to_sync = req['user_id']
+            coin = req['coin'] or 'USDT'
+            conn.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], coin))
+            conn.execute('UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
+            conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
+        conn.commit()
+    finally:
+        conn.close()
+    if uid_to_sync is not None:
+        sync_balance(uid_to_sync)
     return redirect(url_for('admin_dashboard'))
 
 
