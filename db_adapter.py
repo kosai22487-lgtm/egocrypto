@@ -172,6 +172,34 @@ class PostgresConnection:
         self._pg_conn = psycopg2.connect(db_url)
         self.row_factory = None
 
+
+    def sync_sequences(self):
+        cur = self._pg_conn.cursor()
+        cur.execute("""
+            SELECT table_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND column_name = 'id'
+            ORDER BY table_name
+        """)
+        tables = [row[0] for row in cur.fetchall()]
+        for tbl in tables:
+            if tbl == 'users':
+                continue
+            cur.execute("SELECT pg_get_serial_sequence(%s, 'id')", (tbl,))
+            seq_row = cur.fetchone()
+            seq_name = seq_row[0] if seq_row else None
+            if not seq_name:
+                continue
+            cur.execute(f'SELECT MAX(id) FROM "{tbl}"')
+            max_row = cur.fetchone()
+            max_id = max_row[0] if max_row else None
+            if max_id is not None and int(max_id) >= 1:
+                cur.execute("SELECT setval(%s, %s, true)", (seq_name, int(max_id)))
+            else:
+                cur.execute("SELECT setval(%s, 1, false)", (seq_name,))
+        self._pg_conn.commit()
+        cur.close()
+
     def cursor(self):
         return PostgresCursor(self)
 
