@@ -157,8 +157,10 @@ class PostgresCursor:
             if "RETURNING id" in translated.upper():
                 try:
                     row = self._cur.fetchone()
-                    if row and row[0] is not None:
-                        self.lastrowid = row[0]
+                    if row is not None:
+                        val = row["id"] if ("id" in row.keys() if hasattr(row, "keys") else False) else row[0]
+                        if val is not None:
+                            self.lastrowid = int(val)
                 except Exception:
                     pass
         except Exception:
