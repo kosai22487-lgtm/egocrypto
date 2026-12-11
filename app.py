@@ -1104,20 +1104,22 @@ def api_withdraw():
 @app.route('/api/deposit-request', methods=['POST'])
 @login_required
 def api_deposit_request():
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or request.form or {}
     amount = data.get('amount')
-    coin = data.get('coin', 'USDT')
-    tx_hash = data.get('tx_hash', '')
+    coin = (data.get('coin') or 'USDT').strip().upper()
+    tx_hash = (data.get('tx_hash') or '').strip()
     try:
         amount = float(amount)
-    except:
+    except Exception:
         return jsonify({'success': False, 'message': 'Invalid amount'})
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Amount must be positive'})
     conn = get_db()
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute('INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                 (current_user.id, amount, coin, tx_hash, 'pending', now))
+    conn.execute(
+        'INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        (current_user.id, amount, coin, tx_hash, 'pending', now)
+    )
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Deposit request submitted'})
