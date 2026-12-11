@@ -1195,31 +1195,93 @@ def api_coingecko_markets():
         return jsonify([])
 
 
+# === LIVE PRICES MULTI-SOURCE FALLBACK START ===
+import time as _price_time
+
+_LIVE_PRICE_CACHE = {"ts": 0.0, "btc": 0.0, "eth": 0.0}
+_LIVE_PRICE_TTL_SEC = 10.0
+
+def _fetch_prices_from_sources():
+    now_ts = _price_time.time()
+    if _LIVE_PRICE_CACHE["btc"] > 0 and _LIVE_PRICE_CACHE["eth"] > 0 and (now_ts - _LIVE_PRICE_CACHE["ts"]) < _LIVE_PRICE_TTL_SEC:
+        return _LIVE_PRICE_CACHE["btc"], _LIVE_PRICE_CACHE["eth"]
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+    btc_val = 0.0
+    eth_val = 0.0
+
+    # 1. CoinGecko
+    try:
+        cg_url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd"
+        resp = requests.get(cg_url, headers=headers, timeout=6)
+        if resp.ok:
+            data = resp.json() or {}
+            btc_val = float(data.get("bitcoin", {}).get("usd") or 0)
+            eth_val = float(data.get("ethereum", {}).get("usd") or 0)
+    except Exception as e:
+        print(f"CoinGecko price fetch warning: {e}")
+
+    # 2. Coinbase public spot fallback
+    if btc_val <= 0:
+        try:
+            r_btc = requests.get("https://api.coinbase.com/v2/prices/BTC-USD/spot", headers=headers, timeout=6)
+            if r_btc.ok:
+                btc_val = float((r_btc.json() or {}).get("data", {}).get("amount") or 0)
+        except Exception as e:
+            print(f"Coinbase BTC fallback warning: {e}")
+
+    if eth_val <= 0:
+        try:
+            r_eth = requests.get("https://api.coinbase.com/v2/prices/ETH-USD/spot", headers=headers, timeout=6)
+            if r_eth.ok:
+                eth_val = float((r_eth.json() or {}).get("data", {}).get("amount") or 0)
+        except Exception as e:
+            print(f"Coinbase ETH fallback warning: {e}")
+
+    # 3. Binance public ticker fallback
+    if btc_val <= 0 or eth_val <= 0:
+        try:
+            r_bn = requests.get("https://api.binance.com/api/v3/ticker/price", headers=headers, timeout=6)
+            if r_bn.ok:
+                items = r_bn.json() or []
+                for item in items:
+                    sym = item.get("symbol")
+                    if sym == "BTCUSDT" and btc_val <= 0:
+                        btc_val = float(item.get("price") or 0)
+                    elif sym == "ETHUSDT" and eth_val <= 0:
+                        eth_val = float(item.get("price") or 0)
+        except Exception as e:
+            print(f"Binance fallback warning: {e}")
+
+    # 4. Last known good cache fallback
+    if btc_val <= 0 and _LIVE_PRICE_CACHE["btc"] > 0:
+        btc_val = _LIVE_PRICE_CACHE["btc"]
+    if eth_val <= 0 and _LIVE_PRICE_CACHE["eth"] > 0:
+        eth_val = _LIVE_PRICE_CACHE["eth"]
+
+    if btc_val > 0 and eth_val > 0:
+        _LIVE_PRICE_CACHE["ts"] = now_ts
+        _LIVE_PRICE_CACHE["btc"] = btc_val
+        _LIVE_PRICE_CACHE["eth"] = eth_val
+
+    return btc_val, eth_val
+
 @app.route('/api/coingecko/prices')
 def api_coingecko_prices():
-    try:
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        url = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd'
-        resp = requests.get(url, headers=headers, timeout=10)
-        data = resp.json()
-        btc_price = data.get('bitcoin', {}).get('usd', 0)
-        eth_price = data.get('ethereum', {}).get('usd', 0)
-        return jsonify({'btc': f"{btc_price:,.2f}", 'eth': f"{eth_price:,.2f}"})
-    except Exception as e:
-        print(f"CoinGecko error: {e}")
-        return jsonify({'btc': '0.00', 'eth': '0.00'})
-
+    btc_p, eth_p = _fetch_prices_from_sources()
+    return jsonify({
+        'btc': f"{btc_p:,.2f}" if btc_p > 0 else '0.00',
+        'eth': f"{eth_p:,.2f}" if eth_p > 0 else '0.00',
+    })
 
 @app.route('/api/live-prices')
 def live_prices():
-    try:
-        ids = 'bitcoin,ethereum'
-        url = f'https://api.coingecko.com/api/v3/simple/price?ids={ids}&vs_currencies=usd'
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        resp = requests.get(url, headers=headers, timeout=10).json()
-        return jsonify({'btc': f"{resp['bitcoin']['usd']:,.2f}", 'eth': f"{resp['ethereum']['usd']:,.2f}"})
-    except:
-        return jsonify({'btc': '0.00', 'eth': '0.00'})
+    btc_p, eth_p = _fetch_prices_from_sources()
+    return jsonify({
+        'btc': f"{btc_p:,.2f}" if btc_p > 0 else '0.00',
+        'eth': f"{eth_p:,.2f}" if eth_p > 0 else '0.00',
+    })
+# === LIVE PRICES MULTI-SOURCE FALLBACK END ===
 
 
 @app.route('/api/trading-data/<coin_id>')
