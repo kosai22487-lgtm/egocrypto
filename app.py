@@ -2068,8 +2068,18 @@ def api_admin_update_settings():
             telegram = 'https://t.me/' + telegram
 
     conn = get_db()
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
+    cur = conn.cursor()
+    
+    # Update Telegram Link
+    cur.execute("UPDATE settings SET value=? WHERE key='telegram_link'", (telegram,))
+    if cur.rowcount == 0:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
+        
+    # Update WhatsApp Number
+    cur.execute("UPDATE settings SET value=? WHERE key='whatsapp_number'", (whatsapp,))
+    if cur.rowcount == 0:
+        cur.execute("INSERT INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
+        
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Settings updated'})
