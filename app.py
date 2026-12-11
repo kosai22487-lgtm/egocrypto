@@ -663,36 +663,51 @@ def admin_dashboard():
 
         if action in ['add_balance', 'take_balance']:
             try:
-                amt = float(request.form.get('amount', 0))
+                amt = round(float(request.form.get('amount', 0)), 2)
+                if amt <= 0:
+                    conn.close()
+                    return redirect(url_for('admin_dashboard'))
+
                 cur = conn.cursor()
+                ensure_wallet_balances(user_id)
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                
+
+                user_row = cur.execute("SELECT usdt_balance, balance FROM users WHERE id=?", (user_id,)).fetchone()
+                if not user_row:
+                    conn.close()
+                    return redirect(url_for('admin_dashboard'))
+
+                wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+                wallet_bal = round(float(wallet['balance'] if wallet and wallet['balance'] is not None else (user_row['usdt_balance'] or 0.0)), 2)
+
                 if action == 'add_balance':
-                    # Add to wallet_balances and sync
-                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-                    wallet_bal = wallet['balance'] if wallet else 0
                     new_bal = round(wallet_bal + amt, 2)
-                    
-                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                    cur.execute(
+                        "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = ?",
+                        (user_id, new_bal, new_bal)
+                    )
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                                (user_id, 'deposit', amt, 'Deposit', now_str))
+                    cur.execute(
+                        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                        (user_id, 'deposit', amt, f'Admin added ${amt:.2f} USDT', now_str)
+                    )
                 elif action == 'take_balance':
-                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-                    wallet_bal = wallet['balance'] if wallet else 0
-                    
                     if wallet_bal < amt:
                         conn.close()
                         return redirect(url_for('admin_dashboard'))
-                    
                     new_bal = round(wallet_bal - amt, 2)
-                    
-                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                    cur.execute(
+                        "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = ?",
+                        (user_id, new_bal, new_bal)
+                    )
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                                (user_id, 'withdrawal', -amt, 'Withdrawal', now_str))
-                
+                    cur.execute(
+                        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                        (user_id, 'withdrawal', -amt, f'Admin took off ${amt:.2f} USDT', now_str)
+                    )
+
                 conn.commit()
+                sync_balance(user_id)
             except Exception as e:
                 print(f"Balance error: {e}")
         elif action == 'set_result':
