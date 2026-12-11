@@ -239,17 +239,32 @@ async function loadChartData() {
         const resp = await fetch(`/api/trading-data/${currentCoinId}?interval=1h`);
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const result = await resp.json();
-        if (result.success && result.ohlc && result.ohlc.length > 2) {
-            const candles = result.ohlc.map(c => ({
-                time: Math.floor(c[0] / 1000),
-                open: Number(c[1]),
-                high: Number(c[2]),
-                low: Number(c[3]),
-                close: Number(c[4])
-            }));
-            candleSeries.setData(candles);
-            currentPrice = candles[candles.length - 1].close;
-            updatePriceDisplay();
+        if (result.success && Array.isArray(result.ohlc) && result.ohlc.length > 2) {
+            const candles = result.ohlc.map(c => {
+                const rawTs = Number(c[0]);
+                const secTs = rawTs >= 1e12 ? Math.floor(rawTs / 1000) : Math.floor(rawTs);
+                return {
+                    time: secTs,
+                    open: Number(c[1]),
+                    high: Number(c[2]),
+                    low: Number(c[3]),
+                    close: Number(c[4])
+                };
+            }).filter(c => c.time > 0 && !Number.isNaN(c.close));
+            candles.sort((a, b) => a.time - b.time);
+            const deduped = [];
+            for (const item of candles) {
+                if (!deduped.length || deduped[deduped.length - 1].time !== item.time) {
+                    deduped.push(item);
+                } else {
+                    deduped[deduped.length - 1] = item;
+                }
+            }
+            if (deduped.length > 0 && candleSeries) {
+                candleSeries.setData(deduped);
+                currentPrice = deduped[deduped.length - 1].close;
+                updatePriceDisplay();
+            }
         }
     } catch (err) {
         console.error('Fetch error:', err);
