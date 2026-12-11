@@ -3006,6 +3006,37 @@ _safe_startup_init()
 
 
 
+# === CLEAN ADMIN ACTION GET REDIRECTS START ===
+def _admin_get_redirect():
+    if not session.get("is_admin_logged"):
+        return redirect(url_for("admin_login_page"))
+    return redirect(url_for("admin_dashboard"))
+
+@app.route("/admin/approve-kyc/<int:user_id>", methods=["GET"])
+def admin_approve_kyc_get(user_id):
+    return _admin_get_redirect()
+
+@app.route("/admin/reject-kyc/<int:user_id>", methods=["GET"])
+def admin_reject_kyc_get(user_id):
+    return _admin_get_redirect()
+
+@app.route("/admin/approve-deposit/<int:req_id>", methods=["GET"])
+def admin_approve_deposit_get(req_id):
+    return _admin_get_redirect()
+
+@app.route("/admin/reject-deposit/<int:req_id>", methods=["GET"])
+def admin_reject_deposit_get(req_id):
+    return _admin_get_redirect()
+
+@app.route("/admin/approve-withdraw/<int:req_id>", methods=["GET"])
+def admin_approve_withdraw_get(req_id):
+    return _admin_get_redirect()
+
+@app.route("/admin/reject-withdraw/<int:req_id>", methods=["GET"])
+def admin_reject_withdraw_get(req_id):
+    return _admin_get_redirect()
+# === CLEAN ADMIN ACTION GET REDIRECTS END ===
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
