@@ -751,7 +751,10 @@ def admin_dashboard():
                 coin = request.form.get('coin')
                 new_addr = request.form.get('new_address', '').strip()
                 if coin in ('BTC', 'ETH', 'USDT') and new_addr:
-                    conn.execute('INSERT OR REPLACE INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
+                    cur = conn.cursor()
+                    cur.execute('UPDATE deposit_addresses SET address=? WHERE coin=?', (new_addr, coin))
+                    if cur.rowcount == 0:
+                        cur.execute('INSERT INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
                     conn.commit()
 
         elif action == 'create_subadmin':
