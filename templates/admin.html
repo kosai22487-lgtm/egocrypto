@@ -933,11 +933,11 @@
                                 <td class="p-2">
                                     {% if req.status == 'pending' %}
                                     <div class="flex gap-1">
-                                        <form method="POST" action="/admin/approve-withdraw/{{ req.id }}">
-                                            <button type="submit" class="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1 rounded-lg text-xs font-bold">Approve</button>
+                                        <form method="POST" action="/admin/approve-withdraw/{{ req.id }}" class="inline">
+                                            <button type="submit" class="whitespace-nowrap bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold">Approve</button>
                                         </form>
-                                        <form method="POST" action="/admin/reject-withdraw/{{ req.id }}">
-                                            <button type="submit" class="bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white px-3 py-1 rounded-lg text-xs font-bold">Reject</button>
+                                        <form method="POST" action="/admin/reject-withdraw/{{ req.id }}" class="inline">
+                                            <button type="submit" class="whitespace-nowrap bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold">Reject</button>
                                         </form>
                                     </div>
                                     {% else %}
