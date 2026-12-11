@@ -206,18 +206,19 @@ class PostgresConnection:
         """)
         tables = [row[0] for row in cur.fetchall()]
         for tbl in tables:
-            if tbl == 'users':
-                continue
-            cur.execute("SELECT pg_get_serial_sequence(%s, 'id')", (tbl,))
+            qualified_tbl = f'public."{tbl}"'
+            cur.execute("SELECT pg_get_serial_sequence(%s, 'id')", (qualified_tbl,))
             seq_row = cur.fetchone()
             seq_name = seq_row[0] if seq_row else None
             if not seq_name:
                 continue
-            cur.execute(f'SELECT MAX(id) FROM "{tbl}"')
+            cur.execute(f'SELECT MAX(id) FROM {qualified_tbl}')
             max_row = cur.fetchone()
-            max_id = max_row[0] if max_row else None
-            if max_id is not None and int(max_id) >= 1:
-                cur.execute("SELECT setval(%s, %s, true)", (seq_name, int(max_id)))
+            max_id = int(max_row[0]) if (max_row and max_row[0] is not None) else 0
+            floor_id = 87421 if tbl == 'users' else 0
+            target_val = max(max_id, floor_id)
+            if target_val >= 1:
+                cur.execute("SELECT setval(%s, %s, true)", (seq_name, target_val))
             else:
                 cur.execute("SELECT setval(%s, 1, false)", (seq_name,))
         self._pg_conn.commit()

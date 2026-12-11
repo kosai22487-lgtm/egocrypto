@@ -350,11 +350,18 @@ function showCountdownModal(type, expectedProfit) {
 }
 
 async function resolveTrade(tradeId) {
+    const iconContainer = document.getElementById('modalIconContainer');
+    const modalIcon = document.getElementById('modalIcon');
+    if (!tradeId) {
+        document.getElementById('modalTitle').innerText = "Trade Reference Missing";
+        document.getElementById('modalSubtitle').innerText = "Could not verify active trade ID. Please close and check trade history.";
+        if (iconContainer) iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
+        if (modalIcon) modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
+        return;
+    }
     try {
         const resp = await fetch(`/api/resolve-trade/${tradeId}`, { method: 'POST' });
         const res = await resp.json();
-        const iconContainer = document.getElementById('modalIconContainer');
-        const modalIcon = document.getElementById('modalIcon');
         if (resp.ok && res.success) {
             activeTradeId = null;
             document.getElementById('modalTitle').innerText = "Trade Closed Successfully";
@@ -371,8 +378,20 @@ async function resolveTrade(tradeId) {
                 document.getElementById('resPnl').innerHTML = `<span class="text-rose-400 font-bold">-${Math.abs(Number(res.profit_amount || 0)).toFixed(2)} USDT (LOSS)</span>`;
             }
             fetchBalance();
+        } else {
+            activeTradeId = null;
+            document.getElementById('modalTitle').innerText = "Settlement Notice";
+            document.getElementById('modalSubtitle').innerText = res.message || "Unable to settle trade automatically.";
+            if (iconContainer) iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
+            if (modalIcon) modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
         }
-    } catch (err) { console.error(err); }
+    } catch (err) {
+        console.error(err);
+        document.getElementById('modalTitle').innerText = "Connection Error";
+        document.getElementById('modalSubtitle').innerText = "Network error while settling trade.";
+        if (iconContainer) iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
+        if (modalIcon) modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
+    }
 }
 
 function closeModal() {
