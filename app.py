@@ -84,6 +84,15 @@ PLAN_DATA = {
 }
 
 
+
+def _sync_pg_sequence(cur, table_name):
+    try:
+        cur.execute(
+            f"SELECT setval(pg_get_serial_sequence('{table_name}', 'id'), COALESCE((SELECT MAX(id) FROM {table_name}), 1), true)"
+        )
+    except Exception:
+        pass
+
 def sync_balance(user_id):
     """Sync all balance fields to match wallet_balances"""
     try:
@@ -687,10 +696,7 @@ def admin_dashboard():
                         (user_id, new_bal, new_bal)
                     )
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    cur.execute(
-                        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                        (user_id, 'deposit', amt, f'Admin added ${amt:.2f} USDT', now_str)
-                    )
+                    tx_params = (user_id, 'deposit', amt, f'Admin added ${amt:.2f} USDT', now_str)
                 elif action == 'take_balance':
                     if wallet_bal < amt:
                         conn.close()
@@ -701,10 +707,22 @@ def admin_dashboard():
                         (user_id, new_bal, new_bal)
                     )
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
+                    tx_params = (user_id, 'withdrawal', -amt, f'Admin took off ${amt:.2f} USDT', now_str)
+
+                try:
                     cur.execute(
                         'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                        (user_id, 'withdrawal', -amt, f'Admin took off ${amt:.2f} USDT', now_str)
+                        tx_params
                     )
+                except Exception as tx_err:
+                    if 'transactions_pkey' in str(tx_err) or 'duplicate key' in str(tx_err).lower():
+                        _sync_pg_sequence(cur, 'transactions')
+                        cur.execute(
+                            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                            tx_params
+                        )
+                    else:
+                        raise
 
                 conn.commit()
                 sync_balance(user_id)
