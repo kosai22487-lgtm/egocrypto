@@ -663,8 +663,248 @@
             fetchHistory();
         }
 
+        let historyData = [];
+
+        function fetchHistory() {
+            fetch('/api/transactions').then(function(r) { return r.json(); }).then(function(d) {
+                historyData = d;
+                var h = document.getElementById('history-list');
+                if (!d || d.length === 0) {
+                    h.innerHTML = '<p class="text-center text-gray-400 py-6">No transaction history found.</p>';
+                    return;
+                }
+                var html = '';
+                d.forEach(function(item) {
+                    html += '<div class="bg-gray-900 border border-gray-800 p-3 rounded-xl cursor-pointer hover:border-teal-500/50 transition" onclick="openTxDetail(' + item.id + ')">';
+                    html += '<div class="flex justify-between items-center">';
+                    html += '<div><div class="text-white font-bold">' + item.type.replace(/_/g, ' ') + '</div>';
+                    html += '<div class="text-[10px] text-gray-400">' + item.created_at + '</div></div>';
+                    html += '<div class="text-right"><div class="text-teal-400 font-bold">$' + item.amount.toFixed(2) + '</div></div>';
+                    html += '</div>';
+                    html += '<div class="text-[10px] text-yellow-500 mt-2">' + item.description + '</div>';
+                    html += '</div>';
+                });
+                h.innerHTML = html;
+            });
+        }
+
+        
+
+        
+
+        function openTxDetail(id) {
+            var item = null;
+            for (var i = 0; i < historyData.length; i++) {
+                if (historyData[i].id === id) { item = historyData[i]; break; }
+            }
+            if (!item) return;
+            
+            var modal = document.getElementById('tx-detail-modal');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'tx-detail-modal';
+                modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:99999;display:none;align-items:center;justify-content:center;padding:10px;';
+                document.body.appendChild(modal);
+            }
+            
+            var type = item.type;
+            var html = '';
+            html += '<div style="background:#fff;border-radius:16px;max-width:360px;width:95%;max-height:95vh;overflow-y:auto;">';
+            html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #e5e7eb;">';
+            html += '<h3 style="font-weight:800;font-size:20px;color:#000;">Transaction Details</h3>';
+            html += '<button onclick="closeTxDetail()" style="border:none;background:none;font-size:24px;cursor:pointer;color:#6b7280;">X</button>';
+            html += '</div>';
+            html += '<div style="padding:10px;">';
+            
+            if (type === 'deposit' || type === 'withdrawal' || type === 'withdraw') {
+                var isDeposit = (type === 'deposit');
+                var sign = isDeposit ? '+' : '-';
+                var color = isDeposit ? '#15803d' : '#dc2626';
+                
+                // Hash (shortened)
+                var hash = item.tx_hash || 'Pending';
+                var realStatus = item.status || 'pending';
+                
+                // Block number (random based on id)
+                var blockNum = item.id;
+                
+                html += '<div style="text-align:center;margin-bottom:20px;">';
+                html += '<div style="width:45px;height:45px;border-radius:50%;background:' + (isDeposit ? '#dcfce7' : '#fee2e2') + ';display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">';
+                html += '<i class="fa-solid ' + (isDeposit ? 'fa-arrow-down' : 'fa-arrow-up') + '" style="font-size:22px;color:' + color + ';"></i>';
+                html += '</div>';
+                html += '<div style="font-size:22px;font-weight:800;color:' + color + ';">' + sign + '$' + Math.abs(item.amount).toFixed(2) + '</div>';
+                html += '<div style="font-size:12px;font-weight:700;color:#111827;">' + (isDeposit ? 'DEPOSIT' : 'WITHDRAWAL') + '</div>';
+                html += '</div>';
+                
+                // From / To
+                html += '<div style="background:#fcfcfd;border:1px solid #f3f4f6;border-radius:12px;padding:16px;margin-bottom:16px;">';
+                html += '<div style="margin-bottom:12px;">';
+                html += '<p style="font-size:11px;font-weight:700;color:#9ca3af;text-transform:uppercase;margin-bottom:4px;">From</p>';
+                html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">';
+                html += '<p style="font-size:12px;font-weight:700;color:#dc2626;word-break:break-all;">' + (isDeposit ? (item.address || 'External Wallet') : 'Egocrypto Wallet') + '</p>';
+                html += '<button onclick="copyTxText(this)" style="border:none;background:none;cursor:pointer;color:#9ca3af;"><i class="fa-regular fa-copy"></i></button>';
+                html += '</div>';
+                html += '<p style="font-size:12px;color:#6b7280;margin-top:6px;">transferred <strong style="color:#111827;">' + Math.abs(item.amount).toFixed(2) + '</strong> USDT</p>';
+                html += '</div>';
+                html += '<div>';
+                html += '<p style="font-size:11px;font-weight:700;color:#9ca3af;text-transform:uppercase;margin-bottom:4px;">To</p>';
+                html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">';
+                html += '<p style="font-size:12px;font-weight:700;color:#dc2626;word-break:break-all;">' + (isDeposit ? 'Egocrypto Wallet' : (item.address || 'External Wallet')) + '</p>';
+                html += '<button onclick="copyTxText(this)" style="border:none;background:none;cursor:pointer;color:#9ca3af;"><i class="fa-regular fa-copy"></i></button>';
+                html += '</div>';
+                html += '</div>';
+                html += '</div>';
+                
+                // Details
+                html += '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">';
+                
+                // Hash
+                html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #f3f4f6;">';
+                html += '<span style="font-weight:800;color:#000;font-size:12px;">Hash:</span>';
+                html += '<div style="display:flex;align-items:center;gap:8px;">';
+                html += '<span style="font-size:12px;font-weight:600;color:#111827;">' + hash + '</span>';
+                html += '<button onclick="copyTxText(this)" style="border:none;background:none;cursor:pointer;color:#9ca3af;"><i class="fa-regular fa-copy text-xs"></i></button>';
+                html += '</div>';
+                html += '</div>';
+                
+                // Result
+                html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #f3f4f6;">';
+                html += '<span style="font-weight:800;color:#000;font-size:12px;">Result:</span>';
+                html += '<span style="background:#dcfce7;color:#15803d;padding:4px 10px;border-radius:8px;font-size:12px;font-weight:700;"><i class="fa-solid fa-circle-check"></i> SUCCESSFUL</span>';
+                html += '</div>';
+                
+                // Block & Time
+                html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #f3f4f6;">';
+                html += '<span style="font-weight:800;color:#000;font-size:12px;">Block &amp; Time:</span>';
+                html += '<div style="text-align:right;">';
+                html += '<p style="font-size:12px;font-weight:600;color:#111827;">' + blockNum + '</p>';
+                html += '<p style="font-size:12px;color:#6b7280;margin-top:4px;">' + item.created_at + '</p>';
+                html += '</div>';
+                html += '</div>';
+                
+                // Status
+                html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #f3f4f6;">';
+                html += '<span style="font-weight:800;color:#000;font-size:12px;">Status:</span>';
+                html += '<div style="text-align:right;">';
+                html += (realStatus === 'approved' ? '<span style="background:#dcfce7;color:#15803d;padding:2px 10px;border-radius:9999px;font-size:11px;font-weight:800;">CONFIRMED</span>' : realStatus === 'rejected' ? '<span style="background:#fee2e2;color:#dc2626;padding:2px 10px;border-radius:9999px;font-size:11px;font-weight:800;">REJECTED</span>' : '<span style="background:#fef3c7;color:#d97706;padding:2px 10px;border-radius:9999px;font-size:11px;font-weight:800;">PENDING</span>');
+                html += '<p style="font-size:12px;color:#6b7280;margin-top:4px;">(Confirmed)</p>';
+                html += '</div>';
+                html += '</div>';
+                
+                // Date
+                html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;">';
+                html += '<span style="font-weight:800;color:#000;font-size:12px;">Date &amp; Time:</span>';
+                html += '<span style="font-size:12px;font-weight:600;color:#111827;">' + item.created_at + '</span>';
+                html += '</div>';
+                
+                html += '</div>';
+            } else if (type.indexOf('trade') >= 0) {
+                var isWin = type.indexOf('profit') >= 0;
+                var pairSymbol = item.symbol || 'BTCUSDT';
+                var tradeType = (item.trade_type || 'buy').toUpperCase();
+                var duration = parseInt(item.duration) || 30;
+                var profitPercent = parseFloat(item.profit_percent) || 40;
+                var entryPrice = parseFloat(item.price) || 0;
+                
+                html += '<div style="text-align:center;margin-bottom:20px;">';
+                html += '<div style="width:45px;height:45px;border-radius:50%;background:' + (isWin ? '#dcfce7' : '#fee2e2') + ';display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">';
+                html += '<i class="fa-solid ' + (isWin ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down') + '" style="font-size:22px;color:' + (isWin ? '#15803d' : '#dc2626') + ';"></i>';
+                html += '</div>';
+                html += '<div style="font-size:22px;font-weight:800;color:' + (isWin ? '#15803d' : '#dc2626') + ';">' + (isWin ? 'WIN' : 'LOSS') + '</div>';
+                html += '<div style="font-size:12px;font-weight:700;color:#111827;">Trading Position</div>';
+                html += '</div>';
+                html += '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Pair:</span><span style="font-weight:800;color:#000;font-size:12px;">' + pairSymbol + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Type:</span><span style="font-weight:800;color:#000;font-size:12px;">' + tradeType + ' / ' + (isWin ? 'LONG' : 'SHORT') + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Investment:</span><span style="font-weight:800;color:#000;font-size:12px;">$' + Math.abs(item.amount).toFixed(2) + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Duration:</span><span style="font-weight:800;color:#000;font-size:12px;">' + duration + ' seconds</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">ROI:</span><span style="font-weight:800;color:#000;font-size:12px;">' + profitPercent + '%</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Entry Price:</span><span style="font-weight:800;color:#000;font-size:12px;">$' + entryPrice.toFixed(2) + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Result:</span><span style="font-weight:800;font-size:12px;color:' + (isWin ? '#15803d' : '#dc2626') + ';">' + (isWin ? 'WIN' : 'LOSS') + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Status:</span><span style="background:#dcfce7;color:#15803d;padding:2px 10px;border-radius:9999px;font-size:12px;font-weight:800;">COMPLETED</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;"><span style="font-weight:800;color:#000;font-size:12px;">Date:</span><span style="color:#111827;font-weight:600;">' + item.created_at + '</span></div>';
+                html += '</div>';
+            } else if (type.indexOf('trade_placeholder') >= 0) {
+                var isWin = false;
+                html += '<div style="text-align:center;margin-bottom:20px;">';
+                html += '<div style="font-size:22px;font-weight:800;color:' + (isWin ? '#15803d' : '#dc2626') + ';">' + (isWin ? 'WIN' : 'LOSS') + '</div>';
+                html += '<div style="font-size:12px;font-weight:700;color:#111827;">Trading Position</div>';
+                html += '</div>';
+                html += '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000000;font-size:12px;">Amount:</span><span style="font-weight:800;color:#000000;font-size:12px;">$' + item.amount.toFixed(2) + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000000;font-size:12px;">Result:</span><span style="font-weight:700;color:' + (isWin ? '#15803d' : '#dc2626') + ';">' + (isWin ? 'WIN' : 'LOSS') + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000000;font-size:12px;">Status:</span><span style="background:#dcfce7;color:#15803d;padding:2px 10px;border-radius:9999px;font-size:12px;font-weight:700;">COMPLETED</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;"><span style="font-weight:800;color:#000000;font-size:12px;">Date:</span><span style="color:#374151;font-weight:600;">' + item.created_at + '</span></div>';
+                html += '</div>';
+            } else if (type === 'daily_income' || type === 'plan_activate' || type === 'plan_completed') {
+                var planName = item.plan_name || '-';
+                var escrowAmount = parseFloat(item.escrow_amount) || 0;
+                var dailyPercent = parseFloat(item.daily_income_percent) || 0;
+                var totalDays = parseInt(item.total_days) || 0;
+                var totalIncome = parseFloat(item.total_income) || 0;
+                
+                html += '<div style="text-align:center;margin-bottom:20px;">';
+                html += '<div style="width:45px;height:45px;border-radius:50%;background:#dbeafe;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">';
+                html += '<i class="fa-solid fa-robot" style="font-size:22px;color:#2563eb;"></i>';
+                html += '</div>';
+                html += '<div style="font-size:22px;font-weight:800;color:#15803d;">$' + item.amount.toFixed(2) + '</div>';
+                html += '<div style="font-size:12px;font-weight:700;color:#111827;">AI Arbitrage</div>';
+                html += '</div>';
+                
+                html += '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Plan:</span><span style="font-weight:800;color:#000;font-size:12px;">' + planName + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Type:</span><span style="font-weight:800;color:#000;font-size:12px;">' + type.replace(/_/g,' ').toUpperCase() + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Escrow Amount:</span><span style="font-weight:800;color:#000;font-size:12px;">$' + escrowAmount.toFixed(2) + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Daily Income %:</span><span style="font-weight:800;color:#000;font-size:12px;">' + dailyPercent + '%</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Total Days:</span><span style="font-weight:800;color:#000;font-size:12px;">' + totalDays + ' days</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Total Income:</span><span style="font-weight:800;color:#15803d;font-size:12px;">$' + totalIncome.toFixed(2) + '</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid #e5e7eb;"><span style="font-weight:800;color:#000;font-size:12px;">Status:</span><span style="background:#dcfce7;color:#15803d;padding:2px 10px;border-radius:9999px;font-size:12px;font-weight:800;">COMPLETED</span></div>';
+                html += '<div style="display:flex;justify-content:space-between;padding:8px 10px;"><span style="font-weight:800;color:#000;font-size:12px;">Date:</span><span style="color:#111827;font-weight:600;">' + item.created_at + '</span></div>';
+                html += '</div>';
+            } else {
+                html += '<div style="text-align:center;margin-bottom:20px;">';
+                html += '<div style="font-size:22px;font-weight:800;">$' + item.amount.toFixed(2) + '</div>';
+                html += '</div>';
+            }
+            
+            html += '<div style="margin-top:16px;background:#f9fafb;border-radius:12px;padding:16px;">';
+            html += '<p style="font-weight:800;color:#000000;font-size:16px;margin-bottom:10px;">Description:</p>';
+            html += '<p style="color:#111827;font-size:15px;line-height:1.6;font-weight:600;">' + (item.description || '-') + '</p>';
+            html += '</div>';
+            html += '</div></div>';
+            
+            modal.innerHTML = html;
+            modal.style.display = 'flex';
+        }
+
+        function copyTxText(btn) {
+            var text = btn.parentElement.querySelector('p') || btn.parentElement.querySelector('span');
+            if (text) {
+                var val = text.innerText || text.textContent;
+                navigator.clipboard.writeText(val);
+                alert('Copied!');
+            }
+        }
+
+        function closeTxDetail() {
+            var modal = document.getElementById('tx-detail-modal');
+            if (modal) modal.style.display = 'none';
+        }
+
         function closeHistoryModal() {
             document.getElementById('history-modal').classList.add('hidden');
+        }
+
+
+
+        
+
+        function copyText(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                navigator.clipboard.writeText(el.innerText);
+                alert('Copied!');
+            }
         }
 
         function copyAddress(elId, spanId) {
@@ -768,29 +1008,13 @@
             });
         }
 
-        function fetchHistory() {
-            fetch('/api/transactions').then(r => r.json()).then(d => {
-                const h = document.getElementById('history-list');
-                if(d.length === 0) {
-                    h.innerHTML = '<p class="text-center text-gray-400 py-6">No transaction history found.</p>';
-                    return;
-                }
-                let html = '';
-                d.forEach(item => {
-                    html += `<div class="bg-gray-900 border border-gray-800 p-3 rounded-xl flex justify-between items-center">
-                        <div>
-                            <div class="text-white font-bold">${item.type}</div>
-                            <div class="text-[10px] text-gray-400">${item.created_at}</div>
-                        </div>
-                        <div class="text-right">
-                            <div class="text-teal-400 font-bold">$${item.amount.toFixed(2)}</div>
-                            <div class="text-[10px] text-yellow-500">${item.description}</div>
-                        </div>
-                    </div>`;
-                });
-                h.innerHTML = html;
-            });
-        }
+        
+
+        
+
+        
+
+        
 // Live Price from CoinGecko API
         function fetchLivePrices() {
             fetch('/api/coingecko/prices')
@@ -1027,5 +1251,91 @@ if ("serviceWorker" in navigator) {
     </script>
 
 <script src="/static/custom.js"></script>
+<!-- Transaction Details Modal -->
+    <div id="tx-detail-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60] hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto shadow-2xl">
+            <!-- Header -->
+            <div class="flex items-center justify-between p-4 border-b border-gray-100">
+                <h1 class="text-xl font-bold text-gray-900">Transaction Details</h1>
+                <button onclick="closeTxDetail()" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            
+            <!-- Addresses -->
+            <div class="bg-[#fcfcfd] rounded-2xl p-5 m-4 border border-gray-100">
+                <div class="mb-4">
+                    <p class="text-sm text-gray-400 mb-1">From</p>
+                    <div class="flex items-start justify-between gap-3">
+                        <p class="text-[15px] text-gray-800 break-all leading-snug" id="tx-from">-</p>
+                        <button class="copy-btn text-gray-400" onclick="copyText('tx-from')"><i class="fa-regular fa-copy"></i></button>
+                    </div>
+                    <p class="text-sm text-gray-500 mt-1" id="tx-transfer-info">-</p>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-400 mb-1">To</p>
+                    <div class="flex items-start justify-between gap-3">
+                        <p class="text-[15px] text-gray-800 break-all leading-snug" id="tx-to">-</p>
+                        <button class="copy-btn text-gray-400" onclick="copyText('tx-to')"><i class="fa-regular fa-copy"></i></button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Details -->
+            <div class="bg-white rounded-2xl border border-gray-200 mx-4 mb-4 overflow-hidden">
+                <div class="flex items-center justify-between py-4 px-5 border-b border-gray-100">
+                    <span class="text-gray-800 font-medium">Type:</span>
+                    <span class="text-gray-800 font-medium" id="tx-type">-</span>
+                </div>
+                <div class="flex items-center justify-between py-4 px-5 border-b border-gray-100">
+                    <span class="text-gray-800 font-medium">Amount:</span>
+                    <span class="text-gray-800 font-medium" id="tx-amount">-</span>
+                </div>
+                <div class="flex items-center justify-between py-4 px-5 border-b border-gray-100">
+                    <span class="text-gray-800 font-medium">Status:</span>
+                    <span class="inline-flex px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-sm font-semibold">CONFIRMED</span>
+                </div>
+                <div class="flex items-center justify-between py-4 px-5 border-b border-gray-100">
+                    <span class="text-gray-800 font-medium">Date & Time:</span>
+                    <span class="text-gray-500 text-sm" id="tx-date">-</span>
+                </div>
+                <div class="py-4 px-5">
+                    <span class="text-gray-800 font-medium">Description:</span>
+                    <p class="text-gray-500 text-sm mt-2" id="tx-description">-</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<div id="appDownloadModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:99999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#0f172a;color:#f8fafc;width:100%;max-width:340px;border-radius:14px;padding:20px;text-align:center;font-family:sans-serif;">
+    <h3 style="margin:0 0 14px;font-size:18px;">Download App</h3>
+    <button type="button" onclick="downloadAndroidApk()" style="width:100%;padding:12px;margin-bottom:10px;border-radius:10px;border:none;background:#22c55e;color:#052e16;font-weight:700;font-size:14px;cursor:pointer;">Android</button>
+    <button type="button" onclick="downloadIosApp()" style="width:100%;padding:12px;margin-bottom:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-weight:600;font-size:14px;cursor:pointer;">iOS</button>
+    <button type="button" onclick="closeAppDownloadModal()" style="width:100%;padding:8px;border-radius:8px;border:none;background:transparent;color:#94a3b8;font-size:13px;cursor:pointer;">Close</button>
+  </div>
+</div>
+<script>
+const EGOCRYPTO_APK_URL = "https://github.com/kosai22487-lgtm/egocrypto-android/releases/download/V1.0/app-debug.apk";
+function downloadApp() {
+  const m = document.getElementById("appDownloadModal");
+  if (m) m.style.display = "flex";
+}
+function closeAppDownloadModal() {
+  const m = document.getElementById("appDownloadModal");
+  if (m) m.style.display = "none";
+}
+function downloadAndroidApk() {
+  closeAppDownloadModal();
+  const a = document.createElement("a");
+  a.href = EGOCRYPTO_APK_URL;
+  a.setAttribute("download", "app-debug.apk");
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+function downloadIosApp() {
+  closeAppDownloadModal();
+  alert("iOS version is coming soon.");
+}
+</script>
 </body>
 </html>
