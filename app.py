@@ -1485,7 +1485,7 @@ def trading_data(coin_id):
     # 1. Try Yahoo Finance chart history (range=5d for richer candle history)
     try:
         url = f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range=5d'
-        resp = requests.get(url, headers=headers, timeout=8)
+        resp = requests.get(url, headers=headers, timeout=2)
         if resp.ok:
             data = resp.json() or {}
             if data.get('chart', {}).get('result'):
@@ -1519,7 +1519,7 @@ def trading_data(coin_id):
     if bn_symbol:
         try:
             bn_url = f"https://api.binance.com/api/v3/klines?symbol={bn_symbol}&interval=1h&limit=60"
-            r_bn = requests.get(bn_url, headers=headers, timeout=8)
+            r_bn = requests.get(bn_url, headers=headers, timeout=2)
             if r_bn.ok:
                 rows = r_bn.json() or []
                 ohlc = []
@@ -1550,14 +1550,14 @@ def trading_data(coin_id):
         ohlc_out = _generate_synthetic_ohlc(coin_id, count=60, interval_sec=3600)
         _OHLC_CACHE[cache_key] = {"ts": now_ts, "ohlc": ohlc_out, "fallback": "history_cache"}
 
+    ohlc = _generate_synthetic_ohlc(coin_id)
+    _OHLC_CACHE[cache_key] = {"ts": _ohlc_time.time(), "ohlc": ohlc, "fallback": True}
     return jsonify({
-        'success': True,
-        'ohlc': ohlc_out,
-        'current_price': ohlc_out[-1][4],
-        'fallback': 'history_cache'
+        "success": True,
+        "ohlc": ohlc,
+        "current_price": ohlc[-1][4],
+        "fallback": True
     })
-# === TRADING DATA OHLC HISTORY END ===
-
 
 @app.route('/api/trade', methods=['POST'])
 @login_required
