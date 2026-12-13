@@ -87,20 +87,32 @@ PLAN_DATA = {
 
 def sync_balance(user_id):
     """Sync all balance fields to match wallet_balances"""
+    conn = None
     try:
         conn = get_db()
-        conn.execute('PRAGMA busy_timeout = 10000;')
         cur = conn.cursor()
-        
+        try:
+            if conn.__class__.__module__.startswith("sqlite3"):
+                cur.execute("PRAGMA busy_timeout = 10000;")
+        except Exception:
+            pass
+
         wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-        wallet_bal = wallet['balance'] if wallet else 0
-        
+        wallet_bal = float(wallet['balance']) if wallet and wallet['balance'] is not None else 0.0
+        wallet_bal = round(wallet_bal, 2)
+
         cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (wallet_bal, wallet_bal, user_id))
         conn.commit()
-        conn.close()
+        return wallet_bal
     except Exception as e:
         print(f"Sync error: {e}")
-
+        return None
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 def get_db():
     from db_adapter import get_db_connection
@@ -1599,10 +1611,11 @@ def api_trade():
     print(f"[TRADE_ID_DIAG] user={current_user.id} lastrowid={lastrowid_val!r} latest_id={latest_id!r}", flush=True)
     trade_id = lastrowid_val if lastrowid_val is not None else latest_id
     conn.commit()
-    sync_balance(current_user.id)
-    conn.commit()
     conn.close()
-    return jsonify({'success': True, 'trade_id': trade_id, 'message': 'Order executed successfully!'})
+    latest_bal = sync_balance(current_user.id)
+    if latest_bal is None:
+        latest_bal = round(float(user['usdt_balance'] or 0.0) - total_cost, 2)
+    return jsonify({'success': True, 'trade_id': trade_id, 'new_balance': latest_bal, 'message': 'Order executed successfully!'})
 
 
 @app.route('/api/resolve-trade/<int:trade_id>', methods=['POST'])
