@@ -280,15 +280,16 @@ function applyBalanceToAllViews(balVal, apiData) {
 }
 
 async function fetchBalance(overrideBal) {
-    if (overrideBal !== undefined && overrideBal !== null && !Number.isNaN(Number(overrideBal))) {
-        applyBalanceToAllViews(overrideBal, null);
+    if (overrideBal !== undefined && overrideBal !== null && overrideBal !== '' && !Number.isNaN(Number(overrideBal))) {
+        applyBalanceToAllViews(Number(overrideBal), null);
     }
     try {
         const resp = await fetch('/api/data?_=' + Date.now(), { cache: 'no-store' });
         if (!resp.ok) return;
         const data = await resp.json();
-        const latestBal = (data && data.balance !== undefined) ? data.balance : userBalance;
-        applyBalanceToAllViews(latestBal, data);
+        if (data && data.balance !== undefined && data.balance !== null && !Number.isNaN(Number(data.balance))) {
+            applyBalanceToAllViews(Number(data.balance), data);
+        }
     } catch (err) { console.error(err); }
 }
 
@@ -525,7 +526,7 @@ async function resolveTrade(tradeId) {
                     document.getElementById('resLiquidateAmount').innerText = liqNum.toFixed(2) + ' USDT';
                 }
             }
-            fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
+            await fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
         } else {
             activeTradeId = null;
             document.getElementById('modalTitle').innerText = "Settlement Notice";

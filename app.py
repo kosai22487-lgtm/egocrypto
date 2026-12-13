@@ -990,13 +990,17 @@ def admin_logout():
 @app.route('/api/data')
 @login_required
 def api_data():
+    synced = sync_balance(current_user.id)
     conn = get_db()
     user = conn.execute('SELECT balance, usdt_balance, id, username FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
+    bal_val = synced if synced is not None else (
+        user['usdt_balance'] if user and user['usdt_balance'] is not None else (user['balance'] if user and user['balance'] is not None else 0.0)
+    )
     return jsonify({
-        'balance': round(user['usdt_balance'] or user['balance'], 2),
-        'id': user['id'],
-        'name': user['username']
+        'balance': round(float(bal_val or 0.0), 2),
+        'id': user['id'] if user else current_user.id,
+        'name': user['username'] if user else ''
     })
 
 
