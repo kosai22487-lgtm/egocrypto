@@ -997,11 +997,14 @@ def api_data():
     bal_val = synced if synced is not None else (
         user['usdt_balance'] if user and user['usdt_balance'] is not None else (user['balance'] if user and user['balance'] is not None else 0.0)
     )
-    return jsonify({
+    resp = jsonify({
         'balance': round(float(bal_val or 0.0), 2),
         'id': user['id'] if user else current_user.id,
         'name': user['username'] if user else ''
     })
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    resp.headers['Pragma'] = 'no-cache'
+    return resp
 
 
 @app.route('/api/user/wallet')
@@ -1596,6 +1599,7 @@ def api_trade():
         conn.close()
         return jsonify({'success': False, 'message': 'User not found.'})
 
+    ensure_wallet_balances(current_user.id)
     total_cost = round(amount * price, 2)
     if user['usdt_balance'] < total_cost:
         conn.close()
