@@ -188,25 +188,44 @@ function switchAssetTab(tab) {
     document.getElementById('coinDropdownList').classList.add('hidden');
 }
 
+let initChartAttempts = 0;
 function initChart() {
+    initChartAttempts += 1;
+    const container = document.getElementById('chartContainer');
+    if (!container) return;
+
     if (typeof LightweightCharts === 'undefined') {
+        if (initChartAttempts >= 15) {
+            container.innerHTML = '';
+            loadChartData();
+            return;
+        }
         setTimeout(initChart, 100);
         return;
     }
-    const container = document.getElementById('chartContainer');
-    if (!container) return;
+
     container.innerHTML = '';
+    const w = (container.clientWidth && container.clientWidth > 50)
+        ? container.clientWidth
+        : Math.max(280, (container.parentElement && container.parentElement.clientWidth ? container.parentElement.clientWidth - 32 : window.innerWidth - 32));
     chart = LightweightCharts.createChart(container, {
-        width: container.clientWidth,
+        width: w,
         height: 320,
         layout: { background: { type: 'solid', color: '#0b0e14' }, textColor: '#9ca3af' },
         grid: { vertLines: { color: '#1f2937' }, horzLines: { color: '#1f2937' } },
         timeScale: { borderColor: '#374151', timeVisible: true },
     });
-    candleSeries = chart.addCandlestickSeries({
-        upColor: '#10b981', downColor: '#f43f5e', borderVisible: false,
-        wickColor: '#10b981', wickDownColor: '#f43f5e',
-    });
+    if (typeof chart.addCandlestickSeries === 'function') {
+        candleSeries = chart.addCandlestickSeries({
+            upColor: '#10b981', downColor: '#f43f5e', borderVisible: false,
+            wickColor: '#10b981', wickDownColor: '#f43f5e',
+        });
+    } else if (typeof chart.addSeries === 'function' && LightweightCharts.CandlestickSeries) {
+        candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
+            upColor: '#10b981', downColor: '#f43f5e', borderVisible: false,
+            wickColor: '#10b981', wickDownColor: '#f43f5e',
+        });
+    }
     loadChartData();
 }
 
@@ -303,9 +322,24 @@ async function loadChartData() {
                 deduped[deduped.length - 1] = item;
             }
         }
-        if (deduped.length > 0 && candleSeries) {
-            candleSeries.setData(deduped);
+        if (deduped.length > 0) {
+            if (candleSeries && typeof candleSeries.setData === 'function') {
+                candleSeries.setData(deduped);
+            }
             currentPrice = deduped[deduped.length - 1].close;
+            const firstOpen = deduped[0].open;
+            const priceEl = document.getElementById('livePrice');
+            const changeEl = document.getElementById('priceChange');
+            if (priceEl && currentPrice > 0) {
+                priceEl.innerText = '$' + currentPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            }
+            if (changeEl && deduped.length > 1 && firstOpen > 0) {
+                const pct = ((currentPrice - firstOpen) / firstOpen) * 100;
+                changeEl.innerText = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+                changeEl.className = pct >= 0
+                    ? 'text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-400'
+                    : 'text-xs font-semibold px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-400';
+            }
             updatePriceDisplay();
             return true;
         }
@@ -518,7 +552,7 @@ function closeModal() {
                     alert(data.message);
                     document.getElementById('tradeModal').classList.add('hidden');
                     activeTradeId = null;
-                    fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
+                    fetchBalance();
                 })
                 .catch(function(err) {
                     console.error(err);
@@ -561,7 +595,7 @@ window.onclick = function(e) {
 
 
 document.addEventListener('DOMContentLoaded', function() {
-    fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
+    fetchBalance();
     initChart();
     setInterval(loadChartData, 30000);
 });

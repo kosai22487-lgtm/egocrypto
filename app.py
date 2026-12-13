@@ -1550,12 +1550,10 @@ def trading_data(coin_id):
         ohlc_out = _generate_synthetic_ohlc(coin_id, count=60, interval_sec=3600)
         _OHLC_CACHE[cache_key] = {"ts": now_ts, "ohlc": ohlc_out, "fallback": "history_cache"}
 
-    ohlc = _generate_synthetic_ohlc(coin_id)
-    _OHLC_CACHE[cache_key] = {"ts": _ohlc_time.time(), "ohlc": ohlc, "fallback": True}
     return jsonify({
         "success": True,
-        "ohlc": ohlc,
-        "current_price": ohlc[-1][4],
+        "ohlc": ohlc_out,
+        "current_price": ohlc_out[-1][4],
         "fallback": True
     })
 
