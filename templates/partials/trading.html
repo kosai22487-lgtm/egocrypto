@@ -425,7 +425,7 @@ async function executeTrade(type) {
             showCountdownModal(type, (usdtAmount * selectedProfitPercent) / 100);
             document.getElementById('trade-usdt-amount').value = '';
             document.getElementById('crypto-amount-display').innerText = '0.00';
-            fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
+            fetchBalance(result && result.new_balance !== undefined ? result.new_balance : undefined);
         } else { alert('Error: ' + result.message); }
     } catch (err) { console.error(err); alert('Trade failed.'); }
 }
