@@ -138,6 +138,9 @@
                 <div class="flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Duration</span><span id="resDuration" class="font-bold text-white">-</span></div>
                 <div class="flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Return Rate (ROI)</span><span id="resRoi" class="font-bold text-teal-400">-</span></div>
                 <div class="flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Expected P&L</span><span id="resPnl" class="font-bold text-emerald-400">-</span></div>
+                <div id="lossPositionRow" class="hidden flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Position</span><span id="resLossPosition" class="font-bold text-rose-400">-</span></div>
+                <div id="lossMarketPriceRow" class="hidden flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Market Price</span><span id="resLossMarketPrice" class="font-bold text-white">-</span></div>
+                <div id="lossLiquidateRow" class="hidden flex justify-between border-t border-gray-800/60 pt-2"><span class="text-gray-400">Liquidate amount</span><span id="resLiquidateAmount" class="font-bold text-rose-400">-</span></div>
             </div>
             <button onclick="closeModal()" class="w-full bg-teal-500 hover:bg-teal-600 text-gray-950 font-bold py-3.5 rounded-xl text-sm shadow-lg cursor-pointer">Continue Trading</button>
         </div>
@@ -377,18 +380,41 @@ async function resolveTrade(tradeId) {
         }
         if (resp.ok && res.success) {
             activeTradeId = null;
-            document.getElementById('modalTitle').innerText = "Trade Closed Successfully";
+            const lossPosRow = document.getElementById('lossPositionRow');
+            const lossMktRow = document.getElementById('lossMarketPriceRow');
+            const lossLiqRow = document.getElementById('lossLiquidateRow');
             if (res.result === 'win') {
+                if (lossPosRow) lossPosRow.classList.add('hidden');
+                if (lossMktRow) lossMktRow.classList.add('hidden');
+                if (lossLiqRow) lossLiqRow.classList.add('hidden');
+                document.getElementById('modalTitle').innerText = "Trade Closed Successfully";
                 document.getElementById('modalSubtitle').innerText = "Congratulations! Your position won.";
                 iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 mt-1";
                 modalIcon.className = "fa-solid fa-circle-check text-3xl text-emerald-400";
-                document.getElementById('resPnl').innerHTML = `<span class="text-emerald-400 font-bold">+${res.profit_amount.toFixed(2)} USDT (WIN)</span>`;
-                
+                document.getElementById('resPnl').innerHTML = `<span class="text-emerald-400 font-bold">+${Number(res.profit_amount || 0).toFixed(2)} USDT (WIN)</span>`;
             } else {
-                document.getElementById('modalSubtitle').innerText = "Position closed in loss.";
+                const rawType = (document.getElementById('resType')?.innerText || '').toUpperCase();
+                const posText = res.position_label || (rawType.includes('SELL') || rawType.includes('SHORT') ? 'SELL / SHORT' : 'BUY / LONG');
+                const mktNum = Number(res.market_price || currentPrice || 0);
+                const liqNum = Math.abs(Number(res.liquidate_amount ?? res.profit_amount ?? 0));
+                document.getElementById('modalTitle').innerText = "Sorry, You lost this position";
+                document.getElementById('modalSubtitle').innerText = "Sorry, You lost this position";
                 iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
                 modalIcon.className = "fa-solid fa-triangle-exclamation text-2xl text-rose-400";
-                document.getElementById('resPnl').innerHTML = `<span class="text-rose-400 font-bold">-${Math.abs(Number(res.profit_amount || 0)).toFixed(2)} USDT (LOSS)</span>`;
+                document.getElementById('resType').innerText = posText;
+                document.getElementById('resPnl').innerHTML = `<span class="text-rose-400 font-bold">-${liqNum.toFixed(2)} USDT (LOSS)</span>`;
+                if (lossPosRow) {
+                    lossPosRow.classList.remove('hidden');
+                    document.getElementById('resLossPosition').innerText = posText;
+                }
+                if (lossMktRow) {
+                    lossMktRow.classList.remove('hidden');
+                    document.getElementById('resLossMarketPrice').innerText = '$' + mktNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                }
+                if (lossLiqRow) {
+                    lossLiqRow.classList.remove('hidden');
+                    document.getElementById('resLiquidateAmount').innerText = liqNum.toFixed(2) + ' USDT';
+                }
             }
             fetchBalance();
         } else {
