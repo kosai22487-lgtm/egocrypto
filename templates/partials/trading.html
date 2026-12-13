@@ -228,12 +228,48 @@ function selectPair(seconds, profit, btn) {
     if(activeSub) activeSub.className = "text-[10px] font-semibold opacity-90 mt-0.5";
 }
 
-async function fetchBalance() {
+function applyBalanceToAllViews(balVal, apiData) {
+    const numBal = Number(balVal);
+    if (Number.isNaN(numBal)) return;
+    userBalance = numBal;
+    const formatted = '$' + numBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tradeDisp = document.getElementById('balance-display');
+    if (tradeDisp) tradeDisp.innerText = 'Balance: $' + numBal.toFixed(2);
+
+    const scopes = [window];
     try {
-        const resp = await fetch('/api/data');
+        if (window.parent && window.parent !== window) scopes.push(window.parent);
+    } catch (_e) {}
+
+    scopes.forEach(function(sc) {
+        try {
+            const doc = sc.document;
+            if (!doc) return;
+            ['balance-val', 'wallet-total-balance', 'modal-balance'].forEach(function(id) {
+                const el = doc.getElementById(id);
+                if (el) el.innerText = formatted;
+            });
+            const tDisp = doc.getElementById('balance-display');
+            if (tDisp) tDisp.innerText = 'Balance: $' + numBal.toFixed(2);
+            ['updateBalanceUI', 'refreshBalances', 'renderBalance', 'loadDashboard', 'loadWallet', 'fetchUserData'].forEach(function(fnName) {
+                if (typeof sc[fnName] === 'function') {
+                    try { sc[fnName](apiData || numBal); } catch (_fnErr) {}
+                }
+            });
+        } catch (_scErr) {}
+    });
+}
+
+async function fetchBalance(overrideBal) {
+    if (overrideBal !== undefined && overrideBal !== null && !Number.isNaN(Number(overrideBal))) {
+        applyBalanceToAllViews(overrideBal, null);
+    }
+    try {
+        const resp = await fetch('/api/data?_=' + Date.now(), { cache: 'no-store' });
+        if (!resp.ok) return;
         const data = await resp.json();
-        userBalance = data.balance;
-        document.getElementById('balance-display').innerText = 'Balance: $' + userBalance.toFixed(2);
+        const latestBal = (data && data.balance !== undefined) ? data.balance : userBalance;
+        applyBalanceToAllViews(latestBal, data);
     } catch (err) { console.error(err); }
 }
 
@@ -316,7 +352,7 @@ async function executeTrade(type) {
             showCountdownModal(type, (usdtAmount * selectedProfitPercent) / 100);
             document.getElementById('trade-usdt-amount').value = '';
             document.getElementById('crypto-amount-display').innerText = '0.00';
-            fetchBalance();
+            fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
         } else { alert('Error: ' + result.message); }
     } catch (err) { console.error(err); alert('Trade failed.'); }
 }
@@ -416,7 +452,7 @@ async function resolveTrade(tradeId) {
                     document.getElementById('resLiquidateAmount').innerText = liqNum.toFixed(2) + ' USDT';
                 }
             }
-            fetchBalance();
+            fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
         } else {
             activeTradeId = null;
             document.getElementById('modalTitle').innerText = "Settlement Notice";
@@ -443,7 +479,7 @@ function closeModal() {
                     alert(data.message);
                     document.getElementById('tradeModal').classList.add('hidden');
                     activeTradeId = null;
-                    fetchBalance();
+                    fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
                 })
                 .catch(function(err) {
                     console.error(err);
@@ -486,7 +522,7 @@ window.onclick = function(e) {
 
 
 document.addEventListener('DOMContentLoaded', function() {
-    fetchBalance();
+    fetchBalance(res && res.new_balance !== undefined ? res.new_balance : undefined);
     initChart();
     setInterval(loadChartData, 30000);
 });
