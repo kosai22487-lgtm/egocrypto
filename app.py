@@ -1395,11 +1395,9 @@ def api_resolve_trade_by_id(trade_id):
         db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                     (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
     else:
-        refund_amount = round(invested_usdt - profit_amount, 2)
-        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
-        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
+        # Full stake loss: trade stake was already deducted on open, so refund 0
         db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
+                    (current_user.id, 'trade_loss', -invested_usdt, f'Trade loss -${invested_usdt:.2f}', now_str))
 
     db_execute(conn, 'UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
