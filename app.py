@@ -780,7 +780,7 @@ def admin_dashboard():
             new_pass = request.form.get('new_subadmin_password', '').strip()
             if sub_id and len(new_pass) >= 6:
                 hashed = generate_password_hash(new_pass, method='scrypt')
-                db_execute(conn, 'UPDATE users SET password_hash=? WHERE id=? AND role='subadmin'', (hashed, sub_id))
+                db_execute(conn, "UPDATE users SET password_hash=? WHERE id=? AND role='subadmin'", (hashed, sub_id))
                 conn.commit()
 
         elif action == 'toggle_subadmin_system':
@@ -794,9 +794,9 @@ def admin_dashboard():
             if admin_role == 'admin':
                 sub_id = request.form.get('subadmin_id')
                 cur = conn.cursor()
-                cur.execute('UPDATE users SET account_status="deleted" WHERE id=? AND role='subadmin'', (sub_id,))
+                cur.execute( "UPDATE users SET account_status='deleted' WHERE id=? AND role='subadmin'", (sub_id,))
                 # Or hard delete
-                # cur.execute('DELETE FROM users WHERE id=? AND role='subadmin'', (sub_id,))
+                # cur.execute('DELETE FROM users WHERE id=? AND role='subadmin', (sub_id,))
                 conn.commit()
 
         elif action == 'create_referral_code':
@@ -854,7 +854,7 @@ def admin_dashboard():
     subadmins = []
     referral_codes = []
     if admin_role == 'admin':
-        subadmins = db_execute(conn, 'SELECT id, username, email FROM users WHERE role='subadmin'').fetchall()
+        subadmins = db_execute(conn, "SELECT id, username, email FROM users WHERE role='subadmin'").fetchall()
         referral_codes = db_execute(conn, 'SELECT * FROM referral_codes', ()).fetchall()
     
     settings = {row['key']: row['value'] for row in db_execute(conn, 'SELECT key, value FROM settings').fetchall()}
