@@ -55,13 +55,11 @@ def sync_balance(user_id):
     """Sync all balance fields to match wallet_balances"""
     try:
         conn = get_db()
-        db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
-        cur = conn.cursor()
-        
-        wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-        wallet_bal = wallet['balance'] if wallet else 0
-        
-        cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (wallet_bal, wallet_bal, user_id))
+        if not USE_POSTGRES:
+            db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
+        wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+        wallet_bal = float(wallet['balance']) if wallet and wallet['balance'] is not None else 0.0
+        db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (wallet_bal, wallet_bal, user_id))
         conn.commit()
         conn.close()
     except Exception as e:
@@ -1491,19 +1489,19 @@ def api_escrow_order():
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Amount must be positive.'})
     conn = get_db()
-    cur = conn.cursor()
-    user = cur.execute('SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
-    if not user or user['usdt_balance'] < amount:
+    user = db_execute(conn, 'SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    if not user or float(user['usdt_balance'] or 0) < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient wallet balance.'})
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
-    cur.execute('UPDATE users SET escrow_balance = escrow_balance + ? WHERE id=?', (amount, current_user.id))
+    db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
+    db_execute(conn, 'UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) + ? WHERE id=?', (amount, current_user.id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now))
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+               (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now))
     conn.commit()
     conn.close()
+    sync_balance(current_user.id)
     return jsonify({'success': True, 'message': 'Escrow order placed successfully!'})
 
 
@@ -1593,19 +1591,19 @@ def api_escrow_withdraw():
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Amount must be positive.'})
     conn = get_db()
-    cur = conn.cursor()
-    user = cur.execute('SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
-    if not user or user['escrow_balance'] < amount:
+    user = db_execute(conn, 'SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    if not user or float(user['escrow_balance'] or 0) < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient escrow balance.'})
-    cur.execute('UPDATE users SET escrow_balance = escrow_balance - ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
+    db_execute(conn, 'UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) - ? WHERE id=?', (amount, current_user.id))
+    db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (amount, current_user.id))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now))
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+               (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now))
     conn.commit()
     conn.close()
+    sync_balance(current_user.id)
     return jsonify({'success': True, 'message': f'{amount} USDT moved back to main wallet!'})
 
 @app.route('/<page>')
