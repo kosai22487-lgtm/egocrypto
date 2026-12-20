@@ -1325,7 +1325,7 @@ def api_trade():
 
     conn = get_db()
     cur = conn.cursor()
-    user = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     if not user:
         conn.close()
         return jsonify({'success': False, 'message': 'User not found.'})
@@ -1335,10 +1335,10 @@ def api_trade():
         conn.close()
         return jsonify({'success': False, 'message': f'Insufficient USDT balance. Need ${total_cost:.2f}'})
 
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (total_cost, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (total_cost, current_user.id, 'USDT'))
+    db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (total_cost, current_user.id))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (total_cost, current_user.id, 'USDT'))
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                 (current_user.id, 'trade_open', -total_cost, f'Trade opened ({trade_type.upper()}) ${total_cost:.2f}', now_str))
     if USE_POSTGRES:
         row = db_execute(
@@ -1349,7 +1349,7 @@ def api_trade():
         ).fetchone()
         trade_id = row['id'] if hasattr(row, 'keys') else row[0]
     else:
-        cur.execute('''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
+        db_execute(conn, '''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
                     (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str))
         trade_id = cur.lastrowid
@@ -1366,12 +1366,12 @@ def api_resolve_trade_by_id(trade_id):
     conn = get_db()
     cur = conn.cursor()
     # Atomically claim trade to prevent double resolution
-    cur.execute("UPDATE trades SET status='processing' WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id))
+    db_execute(conn, "UPDATE trades SET status='processing' WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id))
     if cur.rowcount == 0:
         conn.commit()
         conn.close()
         return jsonify({'success': False, 'message': 'Trade already resolved or invalid.'}), 400
-    trade = cur.execute('SELECT * FROM trades WHERE id=? AND user_id=?', (trade_id, current_user.id)).fetchone()
+    trade = db_execute(conn, 'SELECT * FROM trades WHERE id=? AND user_id=?', (trade_id, current_user.id)).fetchone()
     if not trade:
         conn.close()
         return jsonify({'success': False, 'message': 'Invalid trade.'}), 400
@@ -1390,20 +1390,20 @@ def api_resolve_trade_by_id(trade_id):
 
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
+        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
+        db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                     (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
     else:
         refund_amount = round(invested_usdt - profit_amount, 2)
-        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
-        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
+        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
+        db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                     (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
 
-    cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
+    db_execute(conn, 'UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
-    user_updated = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user_updated = db_execute(conn, 'SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     sync_balance(current_user.id)
     return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
@@ -2654,7 +2654,7 @@ def api_trade_cancel(trade_id):
         db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
         cur = conn.cursor()
         
-        trade = cur.execute("SELECT * FROM trades WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id)).fetchone()
+        trade = db_execute(conn, "SELECT * FROM trades WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id)).fetchone()
         
         if not trade:
             conn.close()
@@ -2664,16 +2664,16 @@ def api_trade_cancel(trade_id):
         refund_amount = round(trade['amount'] * trade['price'], 2)
         
         # Update wallet_balances (source of truth)
-        wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (current_user.id,)).fetchone()
+        wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (current_user.id,)).fetchone()
         wallet_bal = wallet['balance'] if wallet else 0
         new_bal = wallet_bal + refund_amount
         
-        cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, current_user.id))
-        cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, current_user.id))
-        cur.execute("UPDATE trades SET status='cancelled', result='refunded' WHERE id=?", (trade_id,))
+        db_execute(conn, "UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, current_user.id))
+        db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, current_user.id))
+        db_execute(conn, "UPDATE trades SET status='cancelled', result='refunded' WHERE id=?", (trade_id,))
         
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+        db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                     (current_user.id, 'trade_refund', refund_amount, 'Trade cancelled - full refund', now_str))
         
         conn.commit()
