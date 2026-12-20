@@ -2734,6 +2734,88 @@ def api_withdraw_lock_status():
     return jsonify({'success': True, 'enabled': enabled})
 
 
+
+
+@app.route('/api/admin/lease-timer', methods=['GET', 'POST'])
+def api_admin_lease_timer():
+    if session.get('admin_role') not in ('admin', 'subadmin'):
+        return jsonify({'ok': False, 'error': 'Unauthorized'}), 401
+
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS admin_lease_timer (
+                id INTEGER PRIMARY KEY,
+                days INTEGER NOT NULL DEFAULT 30,
+                warning_days INTEGER NOT NULL DEFAULT 3,
+                status VARCHAR(32) NOT NULL DEFAULT 'active',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        row = db_execute(conn, "SELECT id, days, warning_days, status, updated_at FROM admin_lease_timer WHERE id = 1").fetchone()
+        if not row:
+            db_execute(
+                conn,
+                "INSERT INTO admin_lease_timer (id, days, warning_days, status) VALUES (1, 30, 3, 'active')"
+            )
+            conn.commit()
+            row = db_execute(conn, "SELECT id, days, warning_days, status, updated_at FROM admin_lease_timer WHERE id = 1").fetchone()
+
+        def serialize(r):
+            if hasattr(r, 'keys'):
+                days = r['days']
+                warn = r['warning_days']
+                status = r['status']
+                updated = r['updated_at']
+            else:
+                days, warn, status, updated = r[1], r[2], r[3], r[4]
+            return {
+                'days': int(days),
+                'warning_days': int(warn),
+                'status': status,
+                'updated_at': str(updated) if updated else None,
+            }
+
+        if request.method == 'GET':
+            return jsonify({'ok': True, 'lease': serialize(row)})
+
+        payload = request.get_json(silent=True) or {}
+        action = (payload.get('action') or 'set').strip().lower()
+        days = int(payload.get('days') or 30)
+        warning_days = int(payload.get('warning_days') or 3)
+        lease_password = (payload.get('lease_password') or '').strip()
+
+        if action == 'clear':
+            db_execute(
+                conn,
+                "UPDATE admin_lease_timer SET status = 'cleared', updated_at = CURRENT_TIMESTAMP WHERE id = 1"
+            )
+            conn.commit()
+            row = db_execute(conn, "SELECT id, days, warning_days, status, updated_at FROM admin_lease_timer WHERE id = 1").fetchone()
+            return jsonify({'ok': True, 'message': 'Lease timer cleared.', 'lease': serialize(row)})
+
+        if days < 1 or warning_days < 0:
+            return jsonify({'ok': False, 'error': 'Invalid lease days or warning days.'}), 400
+
+        if days >= 60 and len(lease_password) < 12:
+            return jsonify({'ok': False, 'error': 'Long lease password must be at least 12 characters.'}), 400
+
+        db_execute(
+            conn,
+            "UPDATE admin_lease_timer SET days = ?, warning_days = ?, status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = 1",
+            (days, warning_days)
+        )
+        conn.commit()
+        row = db_execute(conn, "SELECT id, days, warning_days, status, updated_at FROM admin_lease_timer WHERE id = 1").fetchone()
+        return jsonify({'ok': True, 'message': 'Lease timer updated.', 'lease': serialize(row)})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 if __name__ == '__main__':
     init_db()
     from waitress import serve
