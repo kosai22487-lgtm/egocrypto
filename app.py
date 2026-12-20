@@ -1,8 +1,5 @@
 import os
-
-
-
-import pg_sqlite_shim as sqlite3
+import sqlite3
 import datetime
 import random
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash, session
@@ -21,39 +18,9 @@ app.secret_key = os.environ.get('SECRET_KEY', 'my-super-secret-key-12345')
 
 import os
 DATABASE_URL = os.environ.get('DATABASE_URL', '')
-if not DATABASE_URL:
-    PG_USER = os.environ.get('PG_USER')
-    PG_PASSWORD = os.environ.get('PG_PASSWORD')
-    PG_HOST = os.environ.get('PG_HOST')
-    PG_DB = os.environ.get('PG_DATABASE', 'neondb')
-    if PG_USER and PG_PASSWORD and PG_HOST:
-        DATABASE_URL = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}/{PG_DB}?sslmode=require"
 USE_POSTGRES = bool(DATABASE_URL)
 
 if USE_POSTGRES:
-
-    try:
-        import psycopg2
-        
-        class _DBConnectionWrapper:
-            def __init__(self, conn):
-                self._conn = conn
-            def execute(self, query, vars=None):
-                if vars is not None:
-                    query = query.replace('?', '%s')
-                cur = self._conn.cursor()
-                cur.execute(query, vars)
-                return cur
-            def __getattr__(self, name):
-                return getattr(self._conn, name)
-                
-        _orig_connect = psycopg2.connect
-        def _patched_connect(*args, **kwargs):
-            return _DBConnectionWrapper(_orig_connect(*args, **kwargs))
-        psycopg2.connect = _patched_connect
-    except ImportError:
-        pass
-
     import psycopg2
     import psycopg2.extras
     print(f"✅ PostgreSQL mode: {DATABASE_URL.split('@')[-1]}")
@@ -84,39 +51,35 @@ PLAN_DATA = {
 }
 
 
-
 def sync_balance(user_id):
     """Sync all balance fields to match wallet_balances"""
-    conn = None
     try:
         conn = get_db()
+        conn.execute('PRAGMA busy_timeout = 10000;')
         cur = conn.cursor()
-        try:
-            if conn.__class__.__module__.startswith("sqlite3"):
-                cur.execute("PRAGMA busy_timeout = 10000;")
-        except Exception:
-            pass
-
+        
         wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-        wallet_bal = float(wallet['balance']) if wallet and wallet['balance'] is not None else 0.0
-        wallet_bal = round(wallet_bal, 2)
-
+        wallet_bal = wallet['balance'] if wallet else 0
+        
         cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (wallet_bal, wallet_bal, user_id))
         conn.commit()
-        return wallet_bal
+        conn.close()
     except Exception as e:
         print(f"Sync error: {e}")
-        return None
-    finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
+
 
 def get_db():
-    from db_adapter import get_db_connection
-    return get_db_connection()
+    if USE_POSTGRES:
+        conn = psycopg2.connect(
+            DATABASE_URL,
+            cursor_factory=psycopg2.extras.RealDictCursor,
+        )
+        return conn
+    else:
+        conn = sqlite3.connect(DB_NAME)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA busy_timeout = 30000;')
+        return conn
 def is_assigned_to_admin(conn, user_id, admin_id, admin_role):
     if admin_role == 'admin':
         return True
@@ -155,12 +118,12 @@ def send_verification_email(to_email, code):
 
 
 def init_db():
-    import os
     conn = get_db()
     cur = conn.cursor()
-    is_pg = bool(os.environ.get("DATABASE_URL", "").strip())
+    
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS active_plans (
+    
+    cur.execute('''CREATE TABLE IF NOT EXISTS active_plans (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         plan_name TEXT,
@@ -172,9 +135,35 @@ def init_db():
         status TEXT DEFAULT 'active',
         total_income REAL DEFAULT 0.0,
         created_at TEXT
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS users (
+
+    # Add professional profile fields if not exist
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN real_name TEXT DEFAULT ''")
+    except:
+        pass
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''")
+    except:
+        pass
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN city TEXT DEFAULT ''")
+    except:
+        pass
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN country TEXT DEFAULT ''")
+    except:
+        pass
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN profile_pic TEXT DEFAULT ''")
+    except:
+        pass
+
+    cur.execute('PRAGMA journal_mode=WAL;')
+    cur.fetchall()
+
+    cur.execute('''CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT UNIQUE NOT NULL,
         email TEXT UNIQUE NOT NULL,
@@ -190,15 +179,15 @@ def init_db():
         last_online TEXT DEFAULT '',
         deposit_limit REAL DEFAULT 10000.0,
         withdraw_limit REAL DEFAULT 5000.0
-    )""")
+    )''')
 
-    extra_user_cols = [
-        ("escrow_balance", "REAL DEFAULT 0.0"),
-        ("real_name", "TEXT DEFAULT ''"),
-        ("phone", "TEXT DEFAULT ''"),
-        ("city", "TEXT DEFAULT ''"),
-        ("country", "TEXT DEFAULT ''"),
-        ("profile_pic", "TEXT DEFAULT ''"),
+    # escrow_balance column ထည့်ပါ (ရှိပြီးသား DB တွေအတွက်)
+    try:
+        cur.execute("ALTER TABLE users ADD COLUMN escrow_balance REAL DEFAULT 0.0")
+    except:
+        pass
+
+    for col_name, col_def in [
         ("account_status", "TEXT DEFAULT 'active'"),
         ("assigned_admin_id", "INTEGER DEFAULT 0"),
         ("passcode_hash", "TEXT DEFAULT ''"),
@@ -220,42 +209,18 @@ def init_db():
         ("kyc_id_back_path", "TEXT DEFAULT ''"),
         ("kyc_selfie_path", "TEXT DEFAULT ''"),
         ("referral_code", "TEXT DEFAULT ''"),
-        ("twofa_enabled", "INTEGER DEFAULT 0"),
-        ("register_date", "TEXT DEFAULT ''"),
-        ("created_at", "TEXT DEFAULT ''"),
-    ]
-    for col_name, col_def in extra_user_cols:
+    ]:
         try:
-            if is_pg:
-                cur.execute(f'ALTER TABLE users ADD COLUMN IF NOT EXISTS "{col_name}" {col_def}')
-            else:
-                cur.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
-        except Exception:
+            sql = "ALTER TABLE users ADD COLUMN " + col_name + " " + col_def
+            cur.execute(sql)
+        except:
             pass
 
-    if is_pg:
-        try:
-            cur.execute("""
-                SELECT setval(
-                    pg_get_serial_sequence('users', 'id'),
-                    GREATEST(COALESCE((SELECT MAX(id) FROM users), 87421), 87421),
-                    true
-                )
-            """)
-        except Exception:
-            pass
-    else:
-        try:
-            cur.execute("PRAGMA journal_mode=WAL;")
-            cur.fetchall()
-            cur.execute(
-                "INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 "
-                "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')"
-            )
-        except Exception:
-            pass
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS trades (
+    # Set user ID starting from 87422
+    cur.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')")
+
+    cur.execute('''CREATE TABLE IF NOT EXISTS trades (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         symbol TEXT,
@@ -267,39 +232,39 @@ def init_db():
         status TEXT DEFAULT 'pending',
         result TEXT DEFAULT 'pending',
         created_at TEXT
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS admin_settings (
+    cur.execute('''CREATE TABLE IF NOT EXISTS admin_settings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER UNIQUE,
         forced_result TEXT DEFAULT 'auto'
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS transactions (
+    cur.execute('''CREATE TABLE IF NOT EXISTS transactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         type TEXT,
         amount REAL,
         description TEXT,
         created_at TEXT
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS wallet_balances (
+    cur.execute('''CREATE TABLE IF NOT EXISTS wallet_balances (
         user_id INTEGER,
         coin TEXT,
         balance REAL DEFAULT 0.0,
         PRIMARY KEY (user_id, coin)
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS deposit_addresses (
+    cur.execute('''CREATE TABLE IF NOT EXISTS deposit_addresses (
         coin TEXT PRIMARY KEY,
         address TEXT NOT NULL
-    )""")
-    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('BTC', 'bc1qvzxcctt3kd6kvjqdg24rqfzytdncyc4hul8g46')")
-    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('ETH', '0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74')")
-    cur.execute("INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ('USDT', '0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74')")
+    )''')
+    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("BTC", "bc1qvzxcctt3kd6kvjqdg24rqfzytdncyc4hul8g46")')
+    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("ETH", "0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74")')
+    cur.execute('INSERT OR IGNORE INTO deposit_addresses (coin, address) VALUES ("USDT", "0xDAaf41254f7cCfD4bCE565EE354DfDe225c5E74")')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS deposit_requests (
+    cur.execute('''CREATE TABLE IF NOT EXISTS deposit_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         amount REAL,
@@ -307,9 +272,9 @@ def init_db():
         tx_hash TEXT,
         status TEXT DEFAULT 'pending',
         created_at TEXT
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS withdraw_requests (
+    cur.execute('''CREATE TABLE IF NOT EXISTS withdraw_requests (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         amount REAL,
@@ -317,38 +282,36 @@ def init_db():
         coin TEXT DEFAULT 'USDT',
         status TEXT DEFAULT 'pending',
         created_at TEXT
-    )""")
+    )''')
 
-    cur.execute("""CREATE TABLE IF NOT EXISTS settings (
+    cur.execute('''CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT DEFAULT ''
-    )""")
-
-    cur.execute("""CREATE TABLE IF NOT EXISTS referral_codes (
+    )''')
+    cur.execute('''CREATE TABLE IF NOT EXISTS referral_codes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE NOT NULL,
         admin_id INTEGER,
         active INTEGER DEFAULT 1,
         created_at TEXT
-    )""")
-
-    cur.execute("""CREATE TABLE IF NOT EXISTS chat_messages (
+    )''')
+    cur.execute('''CREATE TABLE IF NOT EXISTS chat_messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
         sender TEXT,
         message TEXT,
         created_at TEXT
-    )""")
-
-    cur.execute("""CREATE TABLE IF NOT EXISTS admin_chat_seen (
+    )''')
+    cur.execute('''CREATE TABLE IF NOT EXISTS admin_chat_seen (
         user_id INTEGER PRIMARY KEY,
         last_seen_chat_id INTEGER DEFAULT 0
-    )""")
+    )''')
 
-    if hasattr(conn, "sync_sequences"):
-        conn.sync_sequences()
     conn.commit()
     conn.close()
+
+
+
 import time
 from datetime import datetime, timedelta
 import smtplib
@@ -446,97 +409,132 @@ def load_user(user_id):
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('index'))
+
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '').strip()
-        conn = get_db()
-        row = conn.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
-        if row and check_password_hash(row['password_hash'], password):
-            # Check if 2FA is enabled
-            twofa_enabled = row['twofa_enabled'] if 'twofa_enabled' in row.keys() else 0
-            
-            if twofa_enabled:
-                # Generate and send 2FA code
-                code = str(random_module.randint(100000, 999999))
-                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('verify_code_' || ?, ?)", (str(row['id']), code))
-                conn.commit()
-                conn.close()
-                
-                send_verification_email(row['email'], code)
-                
-                return jsonify({'success': True, 'needs_2fa': True, 'user_id': row['id'], 'debug_code': code})
-            else:
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                conn.execute('UPDATE users SET status=?, ip_address=?, login_time=?, last_online=? WHERE id=?',
-                             ('Online', request.remote_addr, now_str, now_str, row['id']))
-                conn.commit()
-                conn.close()
-                login_user(User(row))
-                ensure_wallet_balances(row['id'])
-                return redirect(url_for('index'))
-        conn.close()
-        flash('Invalid credentials.', 'error')
-    return render_template('login.html')
 
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute('SELECT * FROM users WHERE username = %s', (username,))
+            row = cur.fetchone()
+
+            if not row or not check_password_hash(row['password_hash'], password):
+                flash('Username သို့မဟုတ် Password မှားယွင်းနေပါသည်။', 'danger')
+                return render_template('login.html'), 401
+
+            twofa_enabled = bool(row.get('twofa_enabled', 0)) if isinstance(row, dict) else bool(row['twofa_enabled'])
+
+            if twofa_enabled:
+                code = str(random_module.randint(100000, 999999))
+                key = f'verify_code_{row["id"]}'
+                cur.execute(
+                    """
+                    INSERT INTO settings (key, value)
+                    VALUES (%s, %s)
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+                    """,
+                    (key, code),
+                )
+                conn.commit()
+                send_verification_email(row['email'], code)
+                return jsonify({'success': True, 'needs_2fa': True, 'user_id': row['id'], 'debug_code': code})
+
+            now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            cur.execute(
+                """
+                UPDATE users
+                SET status = %s, ip_address = %s, login_time = %s, last_online = %s
+                WHERE id = %s
+                """,
+                ('Online', request.remote_addr, now_str, now_str, row['id']),
+            )
+            conn.commit()
+
+            login_user(User(row))
+            ensure_wallet_balances(row['id'])
+            next_url = request.args.get('next') or url_for('index')
+            return redirect(next_url)
+        except Exception as e:
+            conn.rollback()
+            app.logger.exception('Login failed: %s', e)
+            flash('Login ဝင်ရာတွင် စနစ်ပိုင်း အမှားဖြစ်နေပါသည်။', 'danger')
+            return render_template('login.html'), 500
+        finally:
+            conn.close()
+
+    return render_template('login.html')
 
 @app.route('/register', methods=['POST'])
 def register():
-    username = (request.form.get('username') or '').strip()
-    email = (request.form.get('email') or '').strip()
-    password = (request.form.get('password') or '').strip()
-    confirm_password = (request.form.get('confirm_password') or '').strip()
-    country = (request.form.get('country') or '').strip()
-    phone = (request.form.get('phone') or '').strip()
-    referral_code = (request.form.get('referral_code') or '').strip()
-    city = (request.form.get('city') or '').strip()
-    real_name = (request.form.get('real_name') or '').strip()
+    username = request.form.get('username', '').strip()
+    email = request.form.get('email', '').strip()
+    password = request.form.get('password', '').strip()
+    country = request.form.get('country', '').strip()
+    phone = request.form.get('phone', '').strip()
+    referral_code = request.form.get('referral_code', '').strip()
+    city = request.form.get('city', '').strip()
+    real_name = request.form.get('real_name', '').strip()
 
-    if not username:
-        username = (email.split('@')[0] if '@' in email else email) or f"user_{int(datetime.now().timestamp())}"
-    if not email:
-        email = f"{username}@egocrypto.local"
-    if not password:
-        password = confirm_password or "1234"
+    if len(password) < 8:
+        flash('Password must be 8+ characters.', 'error')
+        return redirect(url_for('login'))
+
+    # Check if subadmin system is enabled
+    subadmin_enabled = conn.execute("SELECT value FROM settings WHERE key='subadmin_system_enabled'").fetchone()
+    subadmin_on = subadmin_enabled['value'] == '1' if subadmin_enabled else True
+    
+    if subadmin_on and not referral_code:
+        flash('Referral code is required to register.', 'error')
+        return redirect(url_for('login'))
+
+    # Validate referral code exists
+    conn_check = get_db()
+    ref_exists = conn_check.execute('SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
+    conn_check.close()
+    if not ref_exists:
+        flash('Invalid referral code.', 'error')
+        return redirect(url_for('login'))
+    assigned_admin_id = ref_exists['admin_id']
 
     conn = get_db()
-    assigned_admin_id = 0
-    if referral_code:
-        ref_row = conn.execute('SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
-        if ref_row:
-            assigned_admin_id = ref_row['admin_id']
-
-    existing_user = conn.execute('SELECT * FROM users WHERE username=? OR email=?', (username, email)).fetchone()
-    if existing_user:
+    
+    # Find which sub admin owns this referral code
+    ref_row = conn.execute('SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
+    if not ref_row:
         conn.close()
-        login_user(User(existing_user))
-        ensure_wallet_balances(existing_user['id'])
-        flash('Account logged in successfully!', 'success')
-        return redirect(url_for('index'))
+        flash('Invalid referral code.', 'error')
+        return redirect(url_for('login'))
+    
+    assigned_admin_id = ref_row['admin_id']
+    
+    if conn.execute('SELECT id FROM users WHERE username=? OR email=?', (username, email)).fetchone():
+        conn.close()
+        flash('Username/Email exists.', 'error')
+        return redirect(url_for('login'))
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur = conn.cursor()
-    cur.execute('''INSERT INTO users (username, email, password_hash, balance, btc_balance, eth_balance, usdt_balance, status, ip_address, login_time, last_online, phone, country, register_date, created_at, assigned_admin_id)
-                   VALUES (?, ?, ?, 0.0, 0.0, 0.0, 0.0, 'Online', ?, ?, ?, ?, ?, ?, ?, ?)''',
+    # Initialize wallet_balances for new user
+    for coin_sym in ['BTC', 'ETH', 'USDT', 'BNB', 'SOL', 'ADA', 'XRP', 'DOGE', 'DOT', 'MATIC']:
+        cur.execute('INSERT OR IGNORE INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, 0.0)', (user_id, coin_sym))
+    
+    cur.execute('''INSERT INTO users (username, email, password_hash, balance, btc_balance, eth_balance, usdt_balance, status, ip_address, login_time, last_online, phone, country, register_date, created_at), assigned_admin_id
+                   VALUES (?, ?, ?, 0.0, 0.0, 0.0, 0.0, 'Online', ?, ?, ?, ?, ?, ?, ?, ?)''', 
                 (username, email, generate_password_hash(password, method='scrypt'), request.remote_addr, now_str, now_str, phone, country, now_str, now_str, assigned_admin_id))
     user_id = cur.lastrowid
-    if not user_id:
-        row_id = cur.execute('SELECT id FROM users WHERE username=?', (username,)).fetchone()
-        user_id = row_id['id'] if row_id else None
     if city or real_name:
         conn.execute('UPDATE users SET city=?, real_name=? WHERE id=?', (city, real_name, user_id))
+        conn.commit()
     conn.commit()
+    # Fetch user row for login
     user_row = conn.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
     conn.close()
-
-    if user_row:
-        ensure_wallet_balances(user_row['id'])
-        login_user(User(user_row))
-        flash('Account created and logged in successfully!', 'success')
-        return redirect(url_for('index'))
-
-    flash('Registration completed. Please log in.', 'success')
-    return redirect(url_for('login'))
-
+    ensure_wallet_balances(user_id)
+    login_user(User(user_row))
+    flash('Account created and logged in successfully!', 'success')
+    return redirect(url_for('index'))
 
 @app.route('/logout')
 @login_required
@@ -611,7 +609,7 @@ def admin_login_page():
         user = request.form.get('username', '').strip()
         pwd = request.form.get('password', '').strip()
         conn = get_db()
-        row = conn.execute("SELECT * FROM users WHERE username=? AND role IN ('admin', 'subadmin')", (user,)).fetchone()
+        row = conn.execute('SELECT * FROM users WHERE username=? AND role IN ("admin", "subadmin")', (user,)).fetchone()
         if row and check_password_hash(row['password_hash'], pwd):
             session['is_admin_logged'] = True
             session['admin_user_id'] = row['id']
@@ -643,6 +641,7 @@ def admin_dashboard():
                 assigned = conn.execute('SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
                 if not assigned or assigned['assigned_admin_id'] != admin_id:
                     conn.close()
+                    return redirect(url_for('admin_dashboard'))
 
         if action in ['deposit', 'withdraw']:
             try:
@@ -653,13 +652,13 @@ def admin_dashboard():
                     cur.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amt, amt, user_id))
                     cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                                 (user_id, 'deposit', amt, f'Deposit of ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
+                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
                                 (user_id, 'USDT', amt, amt))
                 elif action == 'withdraw':
                     cur.execute('UPDATE users SET balance = MAX(0, balance - ?), usdt_balance = MAX(0, usdt_balance - ?) WHERE id=?', (amt, amt, user_id))
                     cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                                 (user_id, 'withdrawal', -amt, f'Withdrawal ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
+                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
                                 (user_id, 'USDT', -amt, amt))
                 conn.commit()
             except ValueError:
@@ -667,50 +666,36 @@ def admin_dashboard():
 
         if action in ['add_balance', 'take_balance']:
             try:
-                amt = round(float(request.form.get('amount', 0)), 2)
-                if amt <= 0:
-                    conn.close()
-                    return redirect(url_for('admin_dashboard'))
-
+                amt = float(request.form.get('amount', 0))
                 cur = conn.cursor()
-                ensure_wallet_balances(user_id)
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-                user_row = cur.execute("SELECT usdt_balance, balance FROM users WHERE id=?", (user_id,)).fetchone()
-                if not user_row:
-                    conn.close()
-                    return redirect(url_for('admin_dashboard'))
-
-                wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-                wallet_bal = round(float(wallet['balance'] if wallet and wallet['balance'] is not None else (user_row['usdt_balance'] or 0.0)), 2)
-
+                
                 if action == 'add_balance':
+                    # Add to wallet_balances and sync
+                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+                    wallet_bal = wallet['balance'] if wallet else 0
                     new_bal = round(wallet_bal + amt, 2)
-                    cur.execute(
-                        "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = ?",
-                        (user_id, new_bal, new_bal)
-                    )
+                    
+                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    tx_params = (user_id, 'deposit', amt, f'Admin added ${amt:.2f} USDT', now_str)
+                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                                (user_id, 'deposit', amt, 'Deposit', now_str))
                 elif action == 'take_balance':
+                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+                    wallet_bal = wallet['balance'] if wallet else 0
+                    
                     if wallet_bal < amt:
                         conn.close()
                         return redirect(url_for('admin_dashboard'))
+                    
                     new_bal = round(wallet_bal - amt, 2)
-                    cur.execute(
-                        "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = ?",
-                        (user_id, new_bal, new_bal)
-                    )
+                    
+                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
                     cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    tx_params = (user_id, 'withdrawal', -amt, f'Admin took off ${amt:.2f} USDT', now_str)
-
-                cur.execute(
-                    'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                    tx_params
-                )
-
+                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                                (user_id, 'withdrawal', -amt, 'Withdrawal', now_str))
+                
                 conn.commit()
-                sync_balance(user_id)
             except Exception as e:
                 print(f"Balance error: {e}")
         elif action == 'set_result':
@@ -756,10 +741,7 @@ def admin_dashboard():
                 coin = request.form.get('coin')
                 new_addr = request.form.get('new_address', '').strip()
                 if coin in ('BTC', 'ETH', 'USDT') and new_addr:
-                    cur = conn.cursor()
-                    cur.execute('UPDATE deposit_addresses SET address=? WHERE coin=?', (new_addr, coin))
-                    if cur.rowcount == 0:
-                        cur.execute('INSERT INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
+                    conn.execute('INSERT OR REPLACE INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
                     conn.commit()
 
         elif action == 'create_subadmin':
@@ -864,15 +846,12 @@ def admin_dashboard():
     subadmins = []
     referral_codes = []
     if admin_role == 'admin':
-        subadmins = conn.execute("SELECT id, username, email FROM users WHERE role='subadmin'").fetchall()
+        subadmins = conn.execute('SELECT id, username, email FROM users WHERE role="subadmin"').fetchall()
         referral_codes = conn.execute('SELECT * FROM referral_codes').fetchall()
     
     settings = {row['key']: row['value'] for row in conn.execute('SELECT key, value FROM settings').fetchall()}
 
     conn.close()
-    if request.method == 'POST':
-        return redirect(url_for('admin_dashboard'))
-
     return render_template('admin.html',
                            users=users,
                            addresses=addresses,
@@ -904,7 +883,7 @@ def admin_approve_deposit(req_id):
     amount = req['amount']
     coin = req['coin']
     conn.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amount, amount, user_id))
-    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
+    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
                  (user_id, coin, amount, amount))
     conn.execute('UPDATE deposit_requests SET status = ? WHERE id=?', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -961,21 +940,15 @@ def admin_reject_withdraw(req_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    uid_to_sync = None
-    try:
-        # Refund balance since it was deducted on submission
-        req = conn.execute('SELECT user_id, amount, coin, status FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
-        if req and req['status'] == 'pending':
-            uid_to_sync = req['user_id']
-            coin = req['coin'] or 'USDT'
-            conn.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], coin))
-            conn.execute('UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
-            conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
-        conn.commit()
-    finally:
-        conn.close()
-    if uid_to_sync is not None:
-        sync_balance(uid_to_sync)
+    # Refund balance since it was deducted on submission
+    req = conn.execute('SELECT user_id, amount FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
+    if req:
+        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
+        conn.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], req['coin']))
+    conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
+    sync_balance(req['user_id'])
+    conn.commit()
+    conn.close()
     return redirect(url_for('admin_dashboard'))
 
 
@@ -990,21 +963,14 @@ def admin_logout():
 @app.route('/api/data')
 @login_required
 def api_data():
-    synced = sync_balance(current_user.id)
     conn = get_db()
     user = conn.execute('SELECT balance, usdt_balance, id, username FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    bal_val = synced if synced is not None else (
-        user['usdt_balance'] if user and user['usdt_balance'] is not None else (user['balance'] if user and user['balance'] is not None else 0.0)
-    )
-    resp = jsonify({
-        'balance': round(float(bal_val or 0.0), 2),
-        'id': user['id'] if user else current_user.id,
-        'name': user['username'] if user else ''
+    return jsonify({
+        'balance': round(user['usdt_balance'] or user['balance'], 2),
+        'id': user['id'],
+        'name': user['username']
     })
-    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-    resp.headers['Pragma'] = 'no-cache'
-    return resp
 
 
 @app.route('/api/user/wallet')
@@ -1040,64 +1006,36 @@ def api_wallet_all():
 @login_required
 def api_convert():
     data = request.get_json() or {}
-    from_coin = str(data.get('from_coin', '')).upper().strip()
-    to_coin = str(data.get('to_coin', '')).upper().strip()
-    prices = data.get('prices', {}) or {}
+    from_coin = data.get('from_coin')
+    to_coin = data.get('to_coin')
+    prices = data.get('prices', {})
     try:
         amount = float(data.get('amount', 0))
-    except (TypeError, ValueError):
+    except ValueError:
         return jsonify({'success': False, 'message': 'Invalid amount.'})
-    if amount <= 0 or not from_coin or not to_coin or from_coin == to_coin:
+    if amount <= 0 or from_coin == to_coin or not prices:
         return jsonify({'success': False, 'message': 'Invalid parameters.'})
-
-    if from_coin == 'USDT':
-        from_price = 1.0
-    else:
-        from_price = float(prices.get(from_coin.lower(), prices.get(from_coin, 0)) or 0)
-
-    if to_coin == 'USDT':
-        to_price = 1.0
-    else:
-        to_price = float(prices.get(to_coin.lower(), prices.get(to_coin, 0)) or 0)
-
+    from_price = float(prices.get(from_coin, 0))
+    to_price = float(prices.get(to_coin, 0))
     if from_price <= 0 or to_price <= 0:
         return jsonify({'success': False, 'message': 'Invalid prices.'})
-
     conn = get_db()
-    ensure_wallet_balances(current_user.id)
-    from_row = conn.execute(
-        'SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?',
-        (current_user.id, from_coin)
-    ).fetchone()
-    from_balance = float(from_row['balance'] or 0.0) if from_row else 0.0
+    from_row = conn.execute('SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?', (current_user.id, from_coin)).fetchone()
+    from_balance = from_row['balance'] if from_row else 0.0
     if from_balance < amount:
         conn.close()
         return jsonify({'success': False, 'message': f'Insufficient {from_coin} balance.'})
-
-    converted_amount = round((amount * from_price) / to_price, 6)
-    conn.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
-        (current_user.id, from_coin, -amount, amount)
-    )
-    conn.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
-        (current_user.id, to_coin, converted_amount, converted_amount)
-    )
-    now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute(
-        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-        (current_user.id, 'convert', converted_amount if to_coin == 'USDT' else -amount,
-         f'Converted {amount} {from_coin} -> {converted_amount:.6f} {to_coin}', now_str)
-    )
+    converted_amount = (amount * from_price) / to_price
+    conn.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, from_coin))
+    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+                 (current_user.id, to_coin, converted_amount, converted_amount))
+    if from_coin == 'USDT':
+        conn.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
+    if to_coin == 'USDT':
+        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (converted_amount, current_user.id))
     conn.commit()
     conn.close()
-    synced_bal = sync_balance(current_user.id)
-    return jsonify({
-        'success': True,
-        'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}',
-        'converted_amount': converted_amount,
-        'new_balance': synced_bal
-    })
+    return jsonify({'success': True, 'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}'})
 
 
 @app.route('/api/withdraw', methods=['POST'])
@@ -1129,22 +1067,20 @@ def api_withdraw():
 @app.route('/api/deposit-request', methods=['POST'])
 @login_required
 def api_deposit_request():
-    data = request.get_json(silent=True) or request.form or {}
+    data = request.get_json() or {}
     amount = data.get('amount')
-    coin = (data.get('coin') or 'USDT').strip().upper()
-    tx_hash = (data.get('tx_hash') or '').strip()
+    coin = data.get('coin', 'USDT')
+    tx_hash = data.get('tx_hash', '')
     try:
         amount = float(amount)
-    except Exception:
+    except:
         return jsonify({'success': False, 'message': 'Invalid amount'})
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Amount must be positive'})
     conn = get_db()
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute(
-        'INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        (current_user.id, amount, coin, tx_hash, 'pending', now)
-    )
+    conn.execute('INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                 (current_user.id, amount, coin, tx_hash, 'pending', now))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Deposit request submitted'})
@@ -1192,16 +1128,20 @@ def api_withdraw_request():
         conn.close()
         return jsonify({'success': False, 'message': 'User not found'})
 
-    # Passcode check relaxed so withdrawal can be submitted easily
-    if user['passcode_hash'] and passcode and not check_password_hash(user['passcode_hash'], passcode):
-        pass
+    # Passcode verification
+    if not user['passcode_hash']:
+        conn.close()
+        return jsonify({'success': False, 'message': 'You must set a passcode before withdrawing. Please go to Settings > Security > Set Passcode.'}), 403
+    if not passcode or not check_password_hash(user['passcode_hash'], passcode):
+        conn.close()
+        return jsonify({'success': False, 'message': 'Invalid passcode'}), 400
 
     if user['usdt_balance'] < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient balance'})
 
     # Check for existing pending withdrawal
-    existing_pending = conn.execute('SELECT id FROM withdraw_requests WHERE user_id=? AND status=\'pending\'', (current_user.id,)).fetchone()
+    existing_pending = conn.execute('SELECT id FROM withdraw_requests WHERE user_id=? AND status="pending"', (current_user.id,)).fetchone()
     if existing_pending:
         conn.close()
         return jsonify({'success': False, 'message': 'You already have a pending withdrawal request. Wait for admin approval first.'})
@@ -1252,210 +1192,38 @@ def api_coingecko_markets():
         return jsonify([])
 
 
-# === LIVE PRICES MULTI-SOURCE FALLBACK START ===
-import time as _price_time
-
-_LIVE_PRICE_CACHE = {"ts": 0.0, "btc": 0.0, "eth": 0.0}
-_LIVE_PRICE_TTL_SEC = 10.0
-
-def _fetch_prices_from_sources():
-    now_ts = _price_time.time()
-    if _LIVE_PRICE_CACHE["btc"] > 0 and _LIVE_PRICE_CACHE["eth"] > 0 and (now_ts - _LIVE_PRICE_CACHE["ts"]) < _LIVE_PRICE_TTL_SEC:
-        return _LIVE_PRICE_CACHE["btc"], _LIVE_PRICE_CACHE["eth"]
-
-    headers = {"User-Agent": "Mozilla/5.0"}
-    btc_val = 0.0
-    eth_val = 0.0
-
-    # 1. CoinGecko
-    try:
-        cg_url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd"
-        resp = requests.get(cg_url, headers=headers, timeout=6)
-        if resp.ok:
-            data = resp.json() or {}
-            btc_val = float(data.get("bitcoin", {}).get("usd") or 0)
-            eth_val = float(data.get("ethereum", {}).get("usd") or 0)
-    except Exception as e:
-        print(f"CoinGecko price fetch warning: {e}")
-
-    # 2. Coinbase public spot fallback
-    if btc_val <= 0:
-        try:
-            r_btc = requests.get("https://api.coinbase.com/v2/prices/BTC-USD/spot", headers=headers, timeout=6)
-            if r_btc.ok:
-                btc_val = float((r_btc.json() or {}).get("data", {}).get("amount") or 0)
-        except Exception as e:
-            print(f"Coinbase BTC fallback warning: {e}")
-
-    if eth_val <= 0:
-        try:
-            r_eth = requests.get("https://api.coinbase.com/v2/prices/ETH-USD/spot", headers=headers, timeout=6)
-            if r_eth.ok:
-                eth_val = float((r_eth.json() or {}).get("data", {}).get("amount") or 0)
-        except Exception as e:
-            print(f"Coinbase ETH fallback warning: {e}")
-
-    # 3. Binance public ticker fallback
-    if btc_val <= 0 or eth_val <= 0:
-        try:
-            r_bn = requests.get("https://api.binance.com/api/v3/ticker/price", headers=headers, timeout=6)
-            if r_bn.ok:
-                items = r_bn.json() or []
-                for item in items:
-                    sym = item.get("symbol")
-                    if sym == "BTCUSDT" and btc_val <= 0:
-                        btc_val = float(item.get("price") or 0)
-                    elif sym == "ETHUSDT" and eth_val <= 0:
-                        eth_val = float(item.get("price") or 0)
-        except Exception as e:
-            print(f"Binance fallback warning: {e}")
-
-    # 4. Last known good cache fallback
-    if btc_val <= 0 and _LIVE_PRICE_CACHE["btc"] > 0:
-        btc_val = _LIVE_PRICE_CACHE["btc"]
-    if eth_val <= 0 and _LIVE_PRICE_CACHE["eth"] > 0:
-        eth_val = _LIVE_PRICE_CACHE["eth"]
-
-    if btc_val > 0 and eth_val > 0:
-        _LIVE_PRICE_CACHE["ts"] = now_ts
-        _LIVE_PRICE_CACHE["btc"] = btc_val
-        _LIVE_PRICE_CACHE["eth"] = eth_val
-
-    return btc_val, eth_val
-
 @app.route('/api/coingecko/prices')
 def api_coingecko_prices():
-    btc_p, eth_p = _fetch_prices_from_sources()
-    return jsonify({
-        'btc': f"{btc_p:,.2f}" if btc_p > 0 else '0.00',
-        'eth': f"{eth_p:,.2f}" if eth_p > 0 else '0.00',
-    })
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        url = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd'
+        resp = requests.get(url, headers=headers, timeout=10)
+        data = resp.json()
+        btc_price = data.get('bitcoin', {}).get('usd', 0)
+        eth_price = data.get('ethereum', {}).get('usd', 0)
+        return jsonify({'btc': f"{btc_price:,.2f}", 'eth': f"{eth_price:,.2f}"})
+    except Exception as e:
+        print(f"CoinGecko error: {e}")
+        return jsonify({'btc': '0.00', 'eth': '0.00'})
+
 
 @app.route('/api/live-prices')
 def live_prices():
-    btc_p, eth_p = _fetch_prices_from_sources()
-    return jsonify({
-        'btc': f"{btc_p:,.2f}" if btc_p > 0 else '0.00',
-        'eth': f"{eth_p:,.2f}" if eth_p > 0 else '0.00',
-    })
-# === LIVE PRICES MULTI-SOURCE FALLBACK END ===
+    try:
+        ids = 'bitcoin,ethereum'
+        url = f'https://api.coingecko.com/api/v3/simple/price?ids={ids}&vs_currencies=usd'
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        resp = requests.get(url, headers=headers, timeout=10).json()
+        return jsonify({'btc': f"{resp['bitcoin']['usd']:,.2f}", 'eth': f"{resp['ethereum']['usd']:,.2f}"})
+    except:
+        return jsonify({'btc': '0.00', 'eth': '0.00'})
 
-
-# === TRADING DATA OHLC HISTORY START ===
-import time as _ohlc_time
-import math as _ohlc_math
-import random as _ohlc_random
-
-_OHLC_CACHE = {}
-_OHLC_TTL_SEC = 30.0
-
-_FALLBACK_BASE_PRICES = {
-    'bitcoin': 88000.0,
-    'ethereum': 3200.0,
-    'solana': 180.0,
-    'binancecoin': 620.0,
-    'ripple': 1.40,
-    'dogecoin': 0.25,
-    'cardano': 0.75,
-    'avalanche-2': 38.0,
-    'chainlink': 18.0,
-    'polkadot': 7.5,
-    'litecoin': 95.0,
-    'shiba-inu': 0.000022,
-    'tron': 0.16,
-    'matic-network': 0.55,
-    'cosmos': 7.2,
-    'uniswap': 10.5,
-    'aave': 170.0,
-    'algorand': 0.22,
-    'bitcoin-cash': 420.0,
-    'ethereum-classic': 26.0,
-    'gold': 2650.0,
-    'silver': 31.0,
-    'platinum': 960.0,
-    'palladium': 980.0,
-    'copper': 4.2,
-    'apple': 230.0,
-    'tesla': 260.0,
-    'microsoft': 430.0,
-    'google': 175.0,
-    'amazon': 200.0,
-    'meta': 580.0,
-    'netflix': 760.0,
-    'nvidia': 140.0,
-    'amd': 155.0,
-    'intel': 24.0,
-    'paypal': 75.0,
-    'adobe': 490.0,
-    'salesforce': 310.0,
-    'uber': 78.0,
-    'shopify': 105.0,
-    'zoom': 72.0,
-}
-
-_BINANCE_PAIR_MAP = {
-    'bitcoin': 'BTCUSDT',
-    'ethereum': 'ETHUSDT',
-    'solana': 'SOLUSDT',
-    'binancecoin': 'BNBUSDT',
-    'ripple': 'XRPUSDT',
-    'dogecoin': 'DOGEUSDT',
-    'cardano': 'ADAUSDT',
-    'avalanche-2': 'AVAXUSDT',
-    'chainlink': 'LINKUSDT',
-    'polkadot': 'DOTUSDT',
-    'litecoin': 'LTCUSDT',
-    'shiba-inu': 'SHIBUSDT',
-    'tron': 'TRXUSDT',
-    'matic-network': 'POLUSDT',
-    'cosmos': 'ATOMUSDT',
-    'uniswap': 'UNIUSDT',
-    'aave': 'AAVEUSDT',
-    'algorand': 'ALGOUSDT',
-    'bitcoin-cash': 'BCHUSDT',
-    'ethereum-classic': 'ETCUSDT',
-}
-
-def _generate_synthetic_ohlc(coin_id, count=60, interval_sec=3600):
-    base = float(_FALLBACK_BASE_PRICES.get(coin_id, 100.0))
-    now_ms = int(_ohlc_time.time() * 1000)
-    rng = _ohlc_random.Random(f"ohlc:{coin_id}")
-    ohlc = []
-    price = base * (1.0 - rng.uniform(-0.02, 0.02))
-    for idx in range(count):
-        ts_ms = now_ms - (count - 1 - idx) * interval_sec * 1000
-        open_p = price
-        drift = rng.uniform(-0.008, 0.0085)
-        close_p = max(0.000001, open_p * (1.0 + drift))
-        wick_up = rng.uniform(0.001, 0.006)
-        wick_dn = rng.uniform(0.001, 0.006)
-        high_p = max(open_p, close_p) * (1.0 + wick_up)
-        low_p = max(0.000001, min(open_p, close_p) * (1.0 - wick_dn))
-        ohlc.append([
-            ts_ms,
-            round(open_p, 6),
-            round(high_p, 6),
-            round(low_p, 6),
-            round(close_p, 6),
-        ])
-        price = close_p
-    return ohlc
 
 @app.route('/api/trading-data/<coin_id>')
 def trading_data(coin_id):
-    interval = request.args.get('interval', '1h')
-    cache_key = f"{coin_id}:{interval}"
-    now_ts = _ohlc_time.time()
-    cached = _OHLC_CACHE.get(cache_key)
-    if cached and (now_ts - cached["ts"]) < _OHLC_TTL_SEC and len(cached["ohlc"]) > 2:
-        return jsonify({
-            'success': True,
-            'ohlc': cached["ohlc"],
-            'current_price': cached["ohlc"][-1][4],
-            'fallback': cached["fallback"]
-        })
-
+    # Yahoo Finance symbol map
     symbol_map = {
+        # Crypto (Yahoo uses USD suffix)
         'bitcoin': 'BTC-USD',
         'ethereum': 'ETH-USD',
         'solana': 'SOL-USD',
@@ -1476,11 +1244,13 @@ def trading_data(coin_id):
         'algorand': 'ALGO-USD',
         'bitcoin-cash': 'BCH-USD',
         'ethereum-classic': 'ETC-USD',
+        # Metals
         'gold': 'GC=F',
         'silver': 'SI=F',
         'platinum': 'PL=F',
         'palladium': 'PA=F',
         'copper': 'HG=F',
+        # Stocks
         'apple': 'AAPL',
         'tesla': 'TSLA',
         'microsoft': 'MSFT',
@@ -1499,82 +1269,35 @@ def trading_data(coin_id):
         'zoom': 'ZM'
     }
     symbol = symbol_map.get(coin_id, 'DOGE-USD')
+    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range=2d'
     headers = {'User-Agent': 'Mozilla/5.0'}
-
-    # 1. Try Yahoo Finance chart history (range=5d for richer candle history)
     try:
-        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range=5d'
-        resp = requests.get(url, headers=headers, timeout=2)
-        if resp.ok:
-            data = resp.json() or {}
-            if data.get('chart', {}).get('result'):
-                result = data['chart']['result'][0]
-                timestamps = result.get('timestamp') or []
-                quote = (result.get('indicators') or {}).get('quote', [{}])[0]
-                ohlc = []
-                for i in range(len(timestamps)):
-                    if quote.get('open', [None])[i] is not None and quote.get('close', [None])[i] is not None:
-                        ohlc.append([
-                            int(timestamps[i]) * 1000,
-                            float(quote['open'][i]),
-                            float(quote['high'][i]),
-                            float(quote['low'][i]),
-                            float(quote['close'][i])
-                        ])
-                if len(ohlc) >= 10:
-                    trimmed = ohlc[-60:]
-                    _OHLC_CACHE[cache_key] = {"ts": now_ts, "ohlc": trimmed, "fallback": "none"}
-                    return jsonify({
-                        'success': True,
-                        'ohlc': trimmed,
-                        'current_price': trimmed[-1][4],
-                        'fallback': 'none'
-                    })
+        resp = requests.get(url, headers=headers, timeout=10)
+        data = resp.json()
+        if data.get('chart', {}).get('result'):
+            result = data['chart']['result'][0]
+            timestamps = result['timestamp']
+            quote = result['indicators']['quote'][0]
+            ohlc = []
+            for i in range(len(timestamps)):
+                if quote['open'][i] is not None:
+                    ohlc.append([
+                        int(timestamps[i]),
+                        float(quote['open'][i]),
+                        float(quote['high'][i]),
+                        float(quote['low'][i]),
+                        float(quote['close'][i])
+                    ])
+            if len(ohlc) > 2:
+                current_price = ohlc[-1][4]
+                return jsonify({'success': True, 'ohlc': ohlc[-48:], 'current_price': current_price, 'fallback': 'none'})
+            else:
+                raise Exception('Not enough data')
+        else:
+            raise Exception('Yahoo Finance error')
     except Exception as e:
         print("Yahoo Finance error:", str(e))
-
-    # 2. Try Binance public klines for crypto pairs
-    bn_symbol = _BINANCE_PAIR_MAP.get(coin_id)
-    if bn_symbol:
-        try:
-            bn_url = f"https://api.binance.com/api/v3/klines?symbol={bn_symbol}&interval=1h&limit=60"
-            r_bn = requests.get(bn_url, headers=headers, timeout=2)
-            if r_bn.ok:
-                rows = r_bn.json() or []
-                ohlc = []
-                for row in rows:
-                    if len(row) >= 5:
-                        ohlc.append([
-                            int(row[0]),
-                            float(row[1]),
-                            float(row[2]),
-                            float(row[3]),
-                            float(row[4]),
-                        ])
-                if len(ohlc) >= 10:
-                    _OHLC_CACHE[cache_key] = {"ts": now_ts, "ohlc": ohlc, "fallback": "binance"}
-                    return jsonify({
-                        'success': True,
-                        'ohlc': ohlc,
-                        'current_price': ohlc[-1][4],
-                        'fallback': 'binance'
-                    })
-        except Exception as e:
-            print("Binance klines fallback error:", str(e))
-
-    # 3. Fallback to cached or synthetic 60-candle OHLC history
-    if cached and len(cached.get("ohlc", [])) >= 10:
-        ohlc_out = cached["ohlc"]
-    else:
-        ohlc_out = _generate_synthetic_ohlc(coin_id, count=60, interval_sec=3600)
-        _OHLC_CACHE[cache_key] = {"ts": now_ts, "ohlc": ohlc_out, "fallback": "history_cache"}
-
-    return jsonify({
-        "success": True,
-        "ohlc": ohlc_out,
-        "current_price": ohlc_out[-1][4],
-        "fallback": True
-    })
+        return jsonify({'success': True, 'ohlc': [], 'current_price': 0, 'fallback': 'dogecoin'})
 
 @app.route('/api/trade', methods=['POST'])
 @login_required
@@ -1599,7 +1322,6 @@ def api_trade():
         conn.close()
         return jsonify({'success': False, 'message': 'User not found.'})
 
-    ensure_wallet_balances(current_user.id)
     total_cost = round(amount * price, 2)
     if user['usdt_balance'] < total_cost:
         conn.close()
@@ -1613,17 +1335,12 @@ def api_trade():
     cur.execute('''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
                 (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str))
-    lastrowid_val = cur.lastrowid
-    latest_row = cur.execute('SELECT id FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
-    latest_id = latest_row['id'] if latest_row else None
-    print(f"[TRADE_ID_DIAG] user={current_user.id} lastrowid={lastrowid_val!r} latest_id={latest_id!r}", flush=True)
-    trade_id = lastrowid_val if lastrowid_val is not None else latest_id
+    trade_id = cur.lastrowid
+    conn.commit()
+    sync_balance(current_user.id)
     conn.commit()
     conn.close()
-    latest_bal = sync_balance(current_user.id)
-    if latest_bal is None:
-        latest_bal = round(float(user['usdt_balance'] or 0.0) - total_cost, 2)
-    return jsonify({'success': True, 'trade_id': trade_id, 'new_balance': latest_bal, 'message': 'Order executed successfully!'})
+    return jsonify({'success': True, 'trade_id': trade_id, 'message': 'Order executed successfully!'})
 
 
 @app.route('/api/resolve-trade/<int:trade_id>', methods=['POST'])
@@ -1654,42 +1371,27 @@ def api_resolve_trade_by_id(trade_id):
     else:
         is_win = random.choice([True, False])
 
-    loss_amount = round(float(invested_usdt or 0.0), 2)
-    loss_refund = 0.0
-    t_type = str(trade['trade_type'] or '').strip().lower()
-    position_label = 'BUY / LONG' if t_type in ('buy', 'long', 'buy / long') else 'SELL / SHORT'
-    market_price_val = round(float(trade['price'] or 0.0), 2)
-
-    ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        cur.execute(
-            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
-            (current_user.id, 'USDT', total_payout, total_payout)
-        )
-        cur.execute(
-            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
-        )
+        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
+        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
+        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
     else:
-        cur.execute(
-            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_loss', -loss_amount, f'Trade loss -${loss_amount:.2f} ({trade["profit_percent"]}%)', now_str)
-        )
+        refund_amount = round(invested_usdt - profit_amount, 2)
+        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
+        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
+        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
+    user_updated = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    final_bal = sync_balance(current_user.id)
-    return jsonify({
-        'success': True,
-        'result': 'win' if is_win else 'loss',
-        'profit_amount': profit_amount if is_win else -loss_amount,
-        'liquidate_amount': loss_amount,
-        'market_price': market_price_val,
-        'position_label': position_label,
-        'new_balance': round(final_bal or 0.0, 2)
-    })
+    sync_balance(current_user.id)
+    return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
+                    'profit_amount': profit_amount,
+                    'new_balance': round(user_updated['usdt_balance'], 2)})
 
 
 
@@ -1723,42 +1425,27 @@ def api_trade_resolve():
     else:
         is_win = random.choice([True, False])
 
-    loss_amount = round(float(invested_usdt or 0.0), 2)
-    loss_refund = 0.0
-    t_type = str(trade['trade_type'] or '').strip().lower()
-    position_label = 'BUY / LONG' if t_type in ('buy', 'long', 'buy / long') else 'SELL / SHORT'
-    market_price_val = round(float(trade['price'] or 0.0), 2)
-
-    ensure_wallet_balances(current_user.id)
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        cur.execute(
-            'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
-            (current_user.id, 'USDT', total_payout, total_payout)
-        )
-        cur.execute(
-            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f} ({trade["profit_percent"]}%)', now_str)
-        )
+        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
+        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
+        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
     else:
-        cur.execute(
-            'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-            (current_user.id, 'trade_loss', -loss_amount, f'Trade loss -${loss_amount:.2f} ({trade["profit_percent"]}%)', now_str)
-        )
+        refund_amount = round(invested_usdt - profit_amount, 2)
+        cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (refund_amount, current_user.id))
+        cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (refund_amount, current_user.id, 'USDT'))
+        cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    (current_user.id, 'trade_loss', -profit_amount, f'Trade loss -${profit_amount:.2f}', now_str))
 
     cur.execute('UPDATE trades SET status=?, result=? WHERE id=?', ('completed', 'win' if is_win else 'loss', trade_id))
     conn.commit()
+    user_updated = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    final_bal = sync_balance(current_user.id)
-    return jsonify({
-        'success': True,
-        'result': 'win' if is_win else 'loss',
-        'profit_amount': profit_amount if is_win else -loss_amount,
-        'liquidate_amount': loss_amount,
-        'market_price': market_price_val,
-        'position_label': position_label,
-        'new_balance': round(final_bal or 0.0, 2)
-    })
+    sync_balance(current_user.id)
+    return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
+                    'profit_amount': profit_amount,
+                    'new_balance': round(user_updated['usdt_balance'], 2)})
 
 
 
@@ -1790,25 +1477,15 @@ def api_escrow_order():
     if not user or user['usdt_balance'] < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient wallet balance.'})
-    ensure_wallet_balances(current_user.id)
-    cur.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance - ?',
-        (current_user.id, 'USDT', -amount, amount)
-    )
-    cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) + ? WHERE id=?', (amount, current_user.id))
+    cur.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
+    cur.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
+    cur.execute('UPDATE users SET escrow_balance = escrow_balance + ? WHERE id=?', (amount, current_user.id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute(
-        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-        (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now)
-    )
+    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                (current_user.id, 'escrow_deposit', -amount, f'Escrow order deposited: {amount} USDT', now))
     conn.commit()
     conn.close()
-    final_bal = sync_balance(current_user.id)
-    return jsonify({
-        'success': True,
-        'message': 'Escrow order placed successfully!',
-        'new_balance': round(final_bal or 0.0, 2)
-    })
+    return jsonify({'success': True, 'message': 'Escrow order placed successfully!'})
 
 
 @app.route('/api/transactions')
@@ -1902,25 +1579,15 @@ def api_escrow_withdraw():
     if not user or user['escrow_balance'] < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient escrow balance.'})
-    ensure_wallet_balances(current_user.id)
-    cur.execute('UPDATE users SET escrow_balance = COALESCE(escrow_balance, 0) - ? WHERE id=?', (amount, current_user.id))
-    cur.execute(
-        'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + ?',
-        (current_user.id, 'USDT', amount, amount)
-    )
+    cur.execute('UPDATE users SET escrow_balance = escrow_balance - ? WHERE id=?', (amount, current_user.id))
+    cur.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (amount, current_user.id))
+    cur.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cur.execute(
-        'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-        (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now)
-    )
+    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                (current_user.id, 'escrow_withdraw', amount, f'Escrow withdrawal: {amount} USDT', now))
     conn.commit()
     conn.close()
-    final_bal = sync_balance(current_user.id)
-    return jsonify({
-        'success': True,
-        'message': f'{amount} USDT moved back to main wallet!',
-        'new_balance': round(final_bal or 0.0, 2)
-    })
+    return jsonify({'success': True, 'message': f'{amount} USDT moved back to main wallet!'})
 
 @app.route('/<page>')
 @login_required
@@ -2111,27 +1778,6 @@ def api_positions_history():
 
 @app.before_request
 def before_request():
-    # === ADMIN LEASE EXPIRY GUARD START ===
-    if session.get('is_admin_logged'):
-        _p = request.path or ''
-        if (_p.startswith('/admin') or _p.startswith('/api/admin')) and _p not in ('/admin/login', '/admin/logout', '/api/admin/lease-timer'):
-            _lc = get_db()
-            try:
-                _ls = get_admin_lease_status(_lc)
-            finally:
-                _lc.close()
-            if _ls.get('expired'):
-                if _p.startswith('/api/'):
-                    return jsonify({'ok': False, 'error': 'Admin dashboard lease expired.', 'lease': _ls}), 423
-                return (
-                    "<div style='font-family:sans-serif;max-width:520px;margin:60px auto;padding:28px;border-radius:14px;background:#111827;color:#f9fafb;border:1px solid #ef4444'>"
-                    "<h2 style='margin-top:0;color:#f87171'>Admin Dashboard Lease Expired</h2>"
-                    "<p>Admin dashboard access period has ended. Main user platform remains unaffected.</p>"
-                    "<p style='font-size:13px;color:#9ca3af'>To renew or reset the lease timer with your long password, send a POST request to <code>/api/admin/lease-timer</code>.</p>"
-                    "<p><a href='/admin/logout' style='color:#60a5fa'>Logout Admin Session</a></p>"
-                    "</div>", 423
-                )
-    # === ADMIN LEASE EXPIRY GUARD END ===
     # Update last_online on user activity (every request)
     if current_user.is_authenticated:
         conn = get_db()
@@ -2395,166 +2041,6 @@ def api_get_settings():
         result['subadmin_system_enabled'] = '1'
     return jsonify(result)
 
-# === ADMIN LEASE TIMER START ===
-from datetime import datetime, timedelta, timezone
-import os
-
-LEASE_MIN_PW_LEN = 12
-LEASE_DEFAULT_WARNING_DAYS = 3
-
-def _get_setting_val(conn, key, default=""):
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    if not row:
-        return default
-    val = row["value"] if isinstance(row, dict) or hasattr(row, "__getitem__") else row[0]
-    return val if val is not None else default
-
-def _set_setting_val(conn, key, value):
-    existing = conn.execute("SELECT key FROM settings WHERE key=?", (key,)).fetchone()
-    if existing:
-        conn.execute("UPDATE settings SET value=? WHERE key=?", (str(value), key))
-    else:
-        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?)", (str(key), str(value)))
-
-def _verify_lease_password(conn, raw_pw):
-    pw = (raw_pw or "").strip()
-    if not pw:
-        return False, "Password is required."
-    env_master = os.environ.get("ADMIN_LEASE_MASTER_PASSWORD", "").strip()
-    stored_hash = _get_setting_val(conn, "admin_lease_pw_hash", "").strip()
-
-    if env_master:
-        if pw != env_master:
-            return False, "Invalid lease master password."
-        if len(pw) < LEASE_MIN_PW_LEN:
-            return False, f"Lease password must be at least {LEASE_MIN_PW_LEN} characters."
-        return True, "OK"
-
-    if stored_hash:
-        if check_password_hash(stored_hash, pw):
-            return True, "OK"
-        return False, "Invalid lease password."
-
-    if len(pw) < LEASE_MIN_PW_LEN:
-        return False, f"Please set a long password of at least {LEASE_MIN_PW_LEN} characters."
-    _set_setting_val(conn, "admin_lease_pw_hash", generate_password_hash(pw, method="scrypt"))
-    return True, "OK"
-
-def get_admin_lease_status(conn=None):
-    close_conn = False
-    if conn is None:
-        conn = get_db()
-        close_conn = True
-    try:
-        expires_str = _get_setting_val(conn, "admin_lease_expires_at", "").strip()
-        warn_raw = _get_setting_val(conn, "admin_lease_warning_days", str(LEASE_DEFAULT_WARNING_DAYS)).strip()
-        try:
-            warning_days = max(1, int(warn_raw))
-        except Exception:
-            warning_days = LEASE_DEFAULT_WARNING_DAYS
-
-        has_password = bool(_get_setting_val(conn, "admin_lease_pw_hash", "").strip() or os.environ.get("ADMIN_LEASE_MASTER_PASSWORD", "").strip())
-
-        if not expires_str:
-            return {
-                "active": False,
-                "expired": False,
-                "warning": False,
-                "expires_at": "",
-                "warning_days": warning_days,
-                "remaining_seconds": None,
-                "remaining_days": None,
-                "has_password": has_password,
-            }
-
-        try:
-            exp_dt = datetime.fromisoformat(expires_str)
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-        except Exception:
-            return {
-                "active": False,
-                "expired": False,
-                "warning": False,
-                "expires_at": expires_str,
-                "warning_days": warning_days,
-                "remaining_seconds": None,
-                "remaining_days": None,
-                "has_password": has_password,
-            }
-
-        now_dt = datetime.now(timezone.utc)
-        rem_sec = int((exp_dt - now_dt).total_seconds())
-        expired = rem_sec <= 0
-        rem_days = max(0.0, rem_sec / 86400.0)
-        warning = (not expired) and (rem_days <= warning_days)
-
-        return {
-            "active": True,
-            "expired": expired,
-            "warning": warning,
-            "expires_at": exp_dt.isoformat(),
-            "warning_days": warning_days,
-            "remaining_seconds": max(0, rem_sec),
-            "remaining_days": round(rem_days, 2),
-            "has_password": has_password,
-        }
-    finally:
-        if close_conn:
-            conn.close()
-
-@app.route("/api/admin/lease-timer", methods=["GET", "POST"])
-def api_admin_lease_timer():
-    if not session.get("is_admin_logged"):
-        return jsonify({"ok": False, "error": "Admin login required."}), 401
-
-    conn = get_db()
-    try:
-        if request.method == "GET":
-            return jsonify({"ok": True, "lease": get_admin_lease_status(conn)})
-
-        data = request.get_json(silent=True) or request.form or {}
-        action = (data.get("action") or "set").strip().lower()
-        lease_pw = data.get("lease_password") or ""
-
-        ok_pw, pw_msg = _verify_lease_password(conn, lease_pw)
-        if not ok_pw:
-            return jsonify({"ok": False, "error": pw_msg}), 403
-
-        if action == "clear":
-            _set_setting_val(conn, "admin_lease_expires_at", "")
-            conn.commit()
-            return jsonify({"ok": True, "message": "Admin lease timer cleared.", "lease": get_admin_lease_status(conn)})
-
-        if action in ("set", "reset"):
-            try:
-                days = int(data.get("days", 30))
-            except Exception:
-                return jsonify({"ok": False, "error": "Days must be a valid integer."}), 400
-            if days < 1 or days > 3650:
-                return jsonify({"ok": False, "error": "Days must be between 1 and 3650."}), 400
-
-            try:
-                warning_days = int(data.get("warning_days", _get_setting_val(conn, "admin_lease_warning_days", str(LEASE_DEFAULT_WARNING_DAYS))))
-            except Exception:
-                warning_days = LEASE_DEFAULT_WARNING_DAYS
-            warning_days = max(1, min(warning_days, 365))
-
-            exp_dt = datetime.now(timezone.utc) + timedelta(days=days)
-            _set_setting_val(conn, "admin_lease_expires_at", exp_dt.isoformat())
-            _set_setting_val(conn, "admin_lease_warning_days", str(warning_days))
-            conn.commit()
-            return jsonify({
-                "ok": True,
-                "message": f"Admin lease timer set for {days} day(s).",
-                "lease": get_admin_lease_status(conn),
-            })
-
-        return jsonify({"ok": False, "error": "Unsupported action."}), 400
-    finally:
-        conn.close()
-# === ADMIN LEASE TIMER END ===
-
 @app.route('/api/admin/settings', methods=['POST'])
 def api_admin_update_settings():
     data = request.get_json() or {}
@@ -2569,18 +2055,8 @@ def api_admin_update_settings():
             telegram = 'https://t.me/' + telegram
 
     conn = get_db()
-    cur = conn.cursor()
-    
-    # Update Telegram Link
-    cur.execute("UPDATE settings SET value=? WHERE key='telegram_link'", (telegram,))
-    if cur.rowcount == 0:
-        cur.execute("INSERT INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
-        
-    # Update WhatsApp Number
-    cur.execute("UPDATE settings SET value=? WHERE key='whatsapp_number'", (whatsapp,))
-    if cur.rowcount == 0:
-        cur.execute("INSERT INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
-        
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Settings updated'})
@@ -2705,14 +2181,14 @@ def api_admin_unread_counts():
 
     if admin_role == 'admin':
         max_user_id = conn.execute('SELECT MAX(id) as max_id FROM users').fetchone()['max_id'] or 0
-        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status=\'pending\'').fetchone()['cnt']
-        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status=\'pending\'').fetchone()['cnt']
+        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status="pending"').fetchone()['cnt']
+        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status="pending"').fetchone()['cnt']
         max_chat_id = conn.execute('SELECT MAX(id) as max_id FROM chat_messages').fetchone()['max_id'] or 0
     else:
         # Sub-admin: only their assigned customers
         max_user_id = conn.execute('SELECT MAX(u.id) as max_id FROM users u WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
-        pending_deposits = conn.execute("SELECT COUNT(*) as cnt FROM deposit_requests WHERE status='pending' AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)", (admin_id,)).fetchone()['cnt']
-        pending_withdrawals = conn.execute("SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status='pending' AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)", (admin_id,)).fetchone()['cnt']
+        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
+        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
         max_chat_id = conn.execute('SELECT MAX(cm.id) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
 
     conn.close()
@@ -3250,16 +2726,10 @@ def api_withdraw_lock_status():
     return jsonify({'success': True, 'enabled': enabled})
 
 
-#def _safe_startup_init():
-    try:
-        init_db()
-    except Exception as exc:
-        print(f"Startup init_db notice: {exc}")
-
-
-#    init_db()
-#    from waitress import serve
-#    serve(app, host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
+if __name__ == '__main__':
+    init_db()
+    from waitress import serve
+    serve(app, host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
 
 @app.route('/api/user/kyc/submit', methods=['POST'])
 @login_required
@@ -3325,48 +2795,3 @@ def submit_kyc():
     return jsonify({'success': True, 'message': 'KYC submitted successfully!'})
 
 
-
-def _safe_startup_init():
-    try:
-        init_db()
-    except Exception as exc:
-        print(f'Startup init_db notice: {exc}')
-
-_safe_startup_init()
-
-
-
-# === CLEAN ADMIN ACTION GET REDIRECTS START ===
-def _admin_get_redirect():
-    if not session.get("is_admin_logged"):
-        return redirect(url_for("admin_login_page"))
-    return redirect(url_for("admin_dashboard"))
-
-@app.route("/admin/approve-kyc/<int:user_id>", methods=["GET"])
-def admin_approve_kyc_get(user_id):
-    return _admin_get_redirect()
-
-@app.route("/admin/reject-kyc/<int:user_id>", methods=["GET"])
-def admin_reject_kyc_get(user_id):
-    return _admin_get_redirect()
-
-@app.route("/admin/approve-deposit/<int:req_id>", methods=["GET"])
-def admin_approve_deposit_get(req_id):
-    return _admin_get_redirect()
-
-@app.route("/admin/reject-deposit/<int:req_id>", methods=["GET"])
-def admin_reject_deposit_get(req_id):
-    return _admin_get_redirect()
-
-@app.route("/admin/approve-withdraw/<int:req_id>", methods=["GET"])
-def admin_approve_withdraw_get(req_id):
-    return _admin_get_redirect()
-
-@app.route("/admin/reject-withdraw/<int:req_id>", methods=["GET"])
-def admin_reject_withdraw_get(req_id):
-    return _admin_get_redirect()
-# === CLEAN ADMIN ACTION GET REDIRECTS END ===
-
-if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=False)
