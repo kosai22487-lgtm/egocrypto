@@ -55,7 +55,7 @@ def sync_balance(user_id):
     """Sync all balance fields to match wallet_balances"""
     try:
         conn = get_db()
-        conn.execute('PRAGMA busy_timeout = 10000;')
+        db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
         cur = conn.cursor()
         
         wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
@@ -68,6 +68,16 @@ def sync_balance(user_id):
         print(f"Sync error: {e}")
 
 
+
+def db_execute(conn, sql, params=None):
+    cur = conn.cursor()
+    if USE_POSTGRES:
+        sql_pg = sql.replace("?", "%s")
+        cur.execute(sql_pg, params or ())
+    else:
+        cur.execute(sql, params or ())
+    return cur
+
 def get_db():
     if USE_POSTGRES:
         conn = psycopg2.connect(
@@ -78,17 +88,17 @@ def get_db():
     else:
         conn = sqlite3.connect(DB_NAME)
         conn.row_factory = sqlite3.Row
-        conn.execute('PRAGMA busy_timeout = 30000;')
+        db_execute(conn, 'PRAGMA busy_timeout = 30000;', ())
         return conn
 def is_assigned_to_admin(conn, user_id, admin_id, admin_role):
     if admin_role == 'admin':
         return True
-    row = conn.execute('SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
+    row = db_execute(conn, 'SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
     return row and row['assigned_admin_id'] == admin_id
 
 def get_forced_result(user_id):
     conn = get_db()
-    row = conn.execute('SELECT forced_result FROM admin_settings WHERE user_id=?', (user_id,)).fetchone()
+    row = db_execute(conn, 'SELECT forced_result FROM admin_settings WHERE user_id=?', (user_id,)).fetchone()
     conn.close()
     return row['forced_result'] if row else 'auto'
 
@@ -328,7 +338,7 @@ def parse_plan_range(quantity_str):
 def process_active_plans():
     now = datetime.now()
     conn = get_db()
-    active_plans = conn.execute("SELECT * FROM active_plans WHERE status='active'").fetchall()
+    active_plans = db_execute(conn, "SELECT * FROM active_plans WHERE status='active'", ()).fetchall()
     
     for plan in active_plans:
         try:
@@ -342,7 +352,7 @@ def process_active_plans():
             elapsed_days = max(0, (effective_now - start_time).days)
             
             # Count credited days from transactions (not from total_income)
-            tx_count = conn.execute("SELECT COUNT(*) as cnt FROM transactions WHERE user_id=? AND type='daily_income' AND description LIKE ?", 
+            tx_count = db_execute(conn, "SELECT COUNT(*, ()) as cnt FROM transactions WHERE user_id=? AND type='daily_income' AND description LIKE ?", 
                                     (plan['user_id'], f'%{plan["plan_name"]}%')).fetchone()['cnt']
             
             days_to_credit = max(0, min(elapsed_days - tx_count, total_days - tx_count))
@@ -398,7 +408,7 @@ class User(UserMixin):
 @login_manager.user_loader
 def load_user(user_id):
     conn = get_db()
-    row = conn.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
+    row = db_execute(conn, 'SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
     conn.close()
     return User(row) if row else None
 
@@ -482,7 +492,7 @@ def register():
         return redirect(url_for('login'))
 
     # Check if subadmin system is enabled
-    subadmin_enabled = conn.execute("SELECT value FROM settings WHERE key='subadmin_system_enabled'").fetchone()
+    subadmin_enabled = db_execute(conn, "SELECT value FROM settings WHERE key='subadmin_system_enabled'", ()).fetchone()
     subadmin_on = subadmin_enabled['value'] == '1' if subadmin_enabled else True
     
     if subadmin_on and not referral_code:
@@ -501,7 +511,7 @@ def register():
     conn = get_db()
     
     # Find which sub admin owns this referral code
-    ref_row = conn.execute('SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
+    ref_row = db_execute(conn, 'SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
     if not ref_row:
         conn.close()
         flash('Invalid referral code.', 'error')
@@ -509,7 +519,7 @@ def register():
     
     assigned_admin_id = ref_row['admin_id']
     
-    if conn.execute('SELECT id FROM users WHERE username=? OR email=?', (username, email)).fetchone():
+    if db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (username, email)).fetchone():
         conn.close()
         flash('Username/Email exists.', 'error')
         return redirect(url_for('login'))
@@ -525,11 +535,11 @@ def register():
                 (username, email, generate_password_hash(password, method='scrypt'), request.remote_addr, now_str, now_str, phone, country, now_str, now_str, assigned_admin_id))
     user_id = cur.lastrowid
     if city or real_name:
-        conn.execute('UPDATE users SET city=?, real_name=? WHERE id=?', (city, real_name, user_id))
+        db_execute(conn, 'UPDATE users SET city=?, real_name=? WHERE id=?', (city, real_name, user_id))
         conn.commit()
     conn.commit()
     # Fetch user row for login
-    user_row = conn.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
+    user_row = db_execute(conn, 'SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
     conn.close()
     ensure_wallet_balances(user_id)
     login_user(User(user_row))
@@ -541,7 +551,7 @@ def register():
 def logout():
     conn = get_db()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute('UPDATE users SET status=?, last_online=? WHERE id=?',
+    db_execute(conn, 'UPDATE users SET status=?, last_online=? WHERE id=?',
                  ('Offline', now_str, current_user.id))
     conn.commit()
     conn.close()
@@ -609,7 +619,7 @@ def admin_login_page():
         user = request.form.get('username', '').strip()
         pwd = request.form.get('password', '').strip()
         conn = get_db()
-        row = conn.execute('SELECT * FROM users WHERE username=? AND role IN ("admin", "subadmin")', (user,)).fetchone()
+        row = db_execute(conn, 'SELECT * FROM users WHERE username=? AND role IN ("admin", "subadmin")', (user,)).fetchone()
         if row and check_password_hash(row['password_hash'], pwd):
             session['is_admin_logged'] = True
             session['admin_user_id'] = row['id']
@@ -638,7 +648,7 @@ def admin_dashboard():
         if admin_role == 'subadmin':
             if user_id:
                 # Verify target user is assigned to this subadmin
-                assigned = conn.execute('SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
+                assigned = db_execute(conn, 'SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
                 if not assigned or assigned['assigned_admin_id'] != admin_id:
                     conn.close()
                     return redirect(url_for('admin_dashboard'))
@@ -700,33 +710,33 @@ def admin_dashboard():
                 print(f"Balance error: {e}")
         elif action == 'set_result':
             forced_res = request.form.get('forced_result', 'auto')
-            existing = conn.execute('SELECT id FROM admin_settings WHERE user_id=?', (user_id,)).fetchone()
+            existing = db_execute(conn, 'SELECT id FROM admin_settings WHERE user_id=?', (user_id,)).fetchone()
             if existing:
-                conn.execute('UPDATE admin_settings SET forced_result=? WHERE user_id=?', (forced_res, user_id))
+                db_execute(conn, 'UPDATE admin_settings SET forced_result=? WHERE user_id=?', (forced_res, user_id))
             else:
-                conn.execute('INSERT INTO admin_settings (user_id, forced_result) VALUES (?, ?)', (user_id, forced_res))
+                db_execute(conn, 'INSERT INTO admin_settings (user_id, forced_result) VALUES (?, ?)', (user_id, forced_res))
             conn.commit()
 
         elif action == 'reset_password':
             new_pass = request.form.get('new_password', '').strip()
             if len(new_pass) >= 6:
                 hashed = generate_password_hash(new_pass, method='scrypt')
-                conn.execute('UPDATE users SET password_hash = ? WHERE id=?', (hashed, user_id))
+                db_execute(conn, 'UPDATE users SET password_hash = ? WHERE id=?', (hashed, user_id))
                 conn.commit()
 
         elif action == 'reset_passcode':
             new_passcode = request.form.get('new_passcode', '').strip()
             if new_passcode.isdigit() and 4 <= len(new_passcode) <= 6:
                 passcode_hash = generate_password_hash(new_passcode, method='scrypt')
-                conn.execute('UPDATE users SET passcode_hash=? WHERE id=?', (passcode_hash, user_id))
+                db_execute(conn, 'UPDATE users SET passcode_hash=? WHERE id=?', (passcode_hash, user_id))
                 conn.commit()
 
         elif action == 'freeze_account':
-            conn.execute("UPDATE users SET account_status='frozen' WHERE id=?", (user_id,))
+            db_execute(conn, "UPDATE users SET account_status='frozen' WHERE id=?", (user_id,))
             conn.commit()
 
         elif action == 'unfreeze_account':
-            conn.execute("UPDATE users SET account_status='active' WHERE id=?", (user_id,))
+            db_execute(conn, "UPDATE users SET account_status='active' WHERE id=?", (user_id,))
             conn.commit()
 
         elif action == 'delete_account':
@@ -741,7 +751,7 @@ def admin_dashboard():
                 coin = request.form.get('coin')
                 new_addr = request.form.get('new_address', '').strip()
                 if coin in ('BTC', 'ETH', 'USDT') and new_addr:
-                    conn.execute('INSERT OR REPLACE INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
+                    db_execute(conn, 'INSERT OR REPLACE INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
                     conn.commit()
 
         elif action == 'create_subadmin':
@@ -750,7 +760,7 @@ def admin_dashboard():
                 new_email = request.form.get('new_email', '').strip()
                 new_password = request.form.get('new_password', '').strip()
                 if new_username and new_email and len(new_password) >= 6:
-                    existing = conn.execute('SELECT id FROM users WHERE username=? OR email=?', (new_username, new_email)).fetchone()
+                    existing = db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (new_username, new_email)).fetchone()
                     if not existing:
                         hashed = generate_password_hash(new_password, method='scrypt')
                         cur = conn.cursor()
@@ -770,14 +780,14 @@ def admin_dashboard():
             new_pass = request.form.get('new_subadmin_password', '').strip()
             if sub_id and len(new_pass) >= 6:
                 hashed = generate_password_hash(new_pass, method='scrypt')
-                conn.execute('UPDATE users SET password_hash=? WHERE id=? AND role="subadmin"', (hashed, sub_id))
+                db_execute(conn, 'UPDATE users SET password_hash=? WHERE id=? AND role="subadmin"', (hashed, sub_id))
                 conn.commit()
 
         elif action == 'toggle_subadmin_system':
             if admin_role == 'admin':
-                current = conn.execute("SELECT value FROM settings WHERE key='subadmin_system_enabled'").fetchone()
+                current = db_execute(conn, "SELECT value FROM settings WHERE key='subadmin_system_enabled'", ()).fetchone()
                 new_val = '0' if current and current['value'] == '1' else '1'
-                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('subadmin_system_enabled', ?)", (new_val,))
+                db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('subadmin_system_enabled', ?)", (new_val,))
                 conn.commit()
 
         elif action == 'delete_subadmin':
@@ -794,14 +804,14 @@ def admin_dashboard():
                 code = request.form.get('referral_code', '').strip()
                 subadmin_id = request.form.get('subadmin_id')
                 if code and subadmin_id:
-                    conn.execute('INSERT OR IGNORE INTO referral_codes (code, admin_id, active, created_at) VALUES (?, ?, 1, ?)',
+                    db_execute(conn, 'INSERT OR IGNORE INTO referral_codes (code, admin_id, active, created_at) VALUES (?, ?, 1, ?)',
                                  (code, subadmin_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
                     conn.commit()
 
         elif action == 'delete_referral_code':
             if admin_role == 'admin':
                 ref_id = request.form.get('ref_id')
-                conn.execute('DELETE FROM referral_codes WHERE id=?', (ref_id,))
+                db_execute(conn, 'DELETE FROM referral_codes WHERE id=?', (ref_id,))
                 conn.commit()
 
         conn.close()
@@ -809,9 +819,8 @@ def admin_dashboard():
 
     # GET request
     if admin_role == 'admin':
-        users = conn.execute('''
-            SELECT u.*,
-                   (SELECT COUNT(*) FROM trades WHERE user_id = u.id) as trade_count,
+        users = db_execute(conn, '''
+            SELECT u.*, (SELECT COUNT(*) FROM trades WHERE user_id = u.id) as trade_count,
                    (SELECT COUNT(*) FROM active_plans WHERE user_id = u.id AND status='active') as active_positions,
                    (SELECT COALESCE(SUM(total_income), 0) FROM active_plans WHERE user_id = u.id) as total_arbitrage_income,
                    u.escrow_balance as total_escrow_balance,
@@ -820,9 +829,8 @@ def admin_dashboard():
         ''').fetchall()
     else:
         # Sub-admin sees only their assigned customers
-        users = conn.execute('''
-            SELECT u.*,
-                   (SELECT COUNT(*) FROM trades WHERE user_id = u.id) as trade_count,
+        users = db_execute(conn, '''
+            SELECT u.*, (SELECT COUNT(*) FROM trades WHERE user_id = u.id) as trade_count,
                    (SELECT COUNT(*) FROM active_plans WHERE user_id = u.id AND status='active') as active_positions,
                    (SELECT COALESCE(SUM(total_income), 0) FROM active_plans WHERE user_id = u.id) as total_arbitrage_income,
                    u.escrow_balance as total_escrow_balance,
@@ -832,24 +840,24 @@ def admin_dashboard():
         ''', (admin_id,)).fetchall()
 
     # KYC pending users
-    kyc_pending = conn.execute("SELECT id, username, email, real_name, kyc_dob, kyc_nationality, kyc_address_line1, kyc_address_city, kyc_address_state, kyc_address_postal, kyc_address_country, kyc_id_type, kyc_id_number, kyc_id_front_path, kyc_id_back_path, kyc_selfie_path, kyc_doc_path, kyc_submitted_at, kyc_status FROM users WHERE kyc_status IN ('pending', 'approved') AND kyc_submitted_at != '' ORDER BY kyc_submitted_at DESC").fetchall()
+    kyc_pending = db_execute(conn, "SELECT id, username, email, real_name, kyc_dob, kyc_nationality, kyc_address_line1, kyc_address_city, kyc_address_state, kyc_address_postal, kyc_address_country, kyc_id_type, kyc_id_number, kyc_id_front_path, kyc_id_back_path, kyc_selfie_path, kyc_doc_path, kyc_submitted_at, kyc_status FROM users WHERE kyc_status IN ('pending', 'approved') AND kyc_submitted_at != '' ORDER BY kyc_submitted_at DESC").fetchall()
     
-    debit_cards = conn.execute("SELECT dc.*, u.username, u.id as uid FROM debit_cards dc JOIN users u ON dc.user_id = u.id ORDER BY dc.id DESC").fetchall()
+    debit_cards = db_execute(conn, "SELECT dc.*, u.username, u.id as uid FROM debit_cards dc JOIN users u ON dc.user_id = u.id ORDER BY dc.id DESC").fetchall()
     
-    bank_accounts = conn.execute("SELECT ba.*, u.username, u.id as uid FROM bank_accounts ba JOIN users u ON ba.user_id = u.id ORDER BY ba.id DESC").fetchall()
+    bank_accounts = db_execute(conn, "SELECT ba.*, u.username, u.id as uid FROM bank_accounts ba JOIN users u ON ba.user_id = u.id ORDER BY ba.id DESC").fetchall()
 
-    deposit_requests = conn.execute('SELECT * FROM deposit_requests ORDER BY id DESC LIMIT 200').fetchall()
-    withdraw_requests = conn.execute('SELECT * FROM withdraw_requests ORDER BY id DESC LIMIT 200').fetchall()
-    addresses = {row['coin']: row['address'] for row in conn.execute('SELECT coin, address FROM deposit_addresses').fetchall()}
+    deposit_requests = db_execute(conn, 'SELECT * FROM deposit_requests ORDER BY id DESC LIMIT 200', ()).fetchall()
+    withdraw_requests = db_execute(conn, 'SELECT * FROM withdraw_requests ORDER BY id DESC LIMIT 200', ()).fetchall()
+    addresses = {row['coin']: row['address'] for row in db_execute(conn, 'SELECT coin, address FROM deposit_addresses').fetchall()}
 
     # Get sub-admins and referral codes if super admin
     subadmins = []
     referral_codes = []
     if admin_role == 'admin':
-        subadmins = conn.execute('SELECT id, username, email FROM users WHERE role="subadmin"').fetchall()
-        referral_codes = conn.execute('SELECT * FROM referral_codes').fetchall()
+        subadmins = db_execute(conn, 'SELECT id, username, email FROM users WHERE role="subadmin"').fetchall()
+        referral_codes = db_execute(conn, 'SELECT * FROM referral_codes', ()).fetchall()
     
-    settings = {row['key']: row['value'] for row in conn.execute('SELECT key, value FROM settings').fetchall()}
+    settings = {row['key']: row['value'] for row in db_execute(conn, 'SELECT key, value FROM settings').fetchall()}
 
     conn.close()
     return render_template('admin.html',
@@ -872,7 +880,7 @@ def admin_approve_deposit(req_id):
     conn = get_db()
     admin_id = session.get('admin_user_id')
     admin_role = session.get('admin_role', 'admin')
-    req = conn.execute('SELECT * FROM deposit_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
+    req = db_execute(conn, 'SELECT * FROM deposit_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
     if not req:
         conn.close()
         return redirect(url_for('admin_dashboard'))
@@ -882,12 +890,12 @@ def admin_approve_deposit(req_id):
     user_id = req['user_id']
     amount = req['amount']
     coin = req['coin']
-    conn.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amount, amount, user_id))
-    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+    db_execute(conn, 'UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amount, amount, user_id))
+    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
                  (user_id, coin, amount, amount))
-    conn.execute('UPDATE deposit_requests SET status = ? WHERE id=?', ('approved', req_id))
+    db_execute(conn, 'UPDATE deposit_requests SET status = ? WHERE id=?', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                  (user_id, 'deposit', amount, f'Deposit approved: {amount} {coin}', now))
     conn.commit()
     conn.close()
@@ -899,7 +907,7 @@ def admin_reject_deposit(req_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    conn.execute('UPDATE deposit_requests SET status = ? WHERE id=?', ('rejected', req_id))
+    db_execute(conn, 'UPDATE deposit_requests SET status = ? WHERE id=?', ('rejected', req_id))
     conn.commit()
     conn.close()
     return redirect(url_for('admin_dashboard'))
@@ -912,7 +920,7 @@ def admin_approve_withdraw(req_id):
     conn = get_db()
     admin_id = session.get('admin_user_id')
     admin_role = session.get('admin_role', 'admin')
-    req = conn.execute('SELECT * FROM withdraw_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
+    req = db_execute(conn, 'SELECT * FROM withdraw_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
     if not req:
         conn.close()
         return redirect(url_for('admin_dashboard'))
@@ -925,10 +933,10 @@ def admin_approve_withdraw(req_id):
     coin = req['coin']
     # Balance already deducted on request submission
     pass
-    conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('approved', req_id))
+    db_execute(conn, 'UPDATE withdraw_requests SET status = ? WHERE id=?', ('approved', req_id))
     sync_balance(req['user_id'])
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                  (user_id, 'withdrawal', -amount, f'Withdrawal approved: {amount} {coin}', now))
     conn.commit()
     conn.close()
@@ -941,11 +949,11 @@ def admin_reject_withdraw(req_id):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
     # Refund balance since it was deducted on submission
-    req = conn.execute('SELECT user_id, amount FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
+    req = db_execute(conn, 'SELECT user_id, amount FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
     if req:
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
-        conn.execute('UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], req['coin']))
-    conn.execute('UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
+        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], req['coin']))
+    db_execute(conn, 'UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
     sync_balance(req['user_id'])
     conn.commit()
     conn.close()
@@ -964,7 +972,7 @@ def admin_logout():
 @login_required
 def api_data():
     conn = get_db()
-    user = conn.execute('SELECT balance, usdt_balance, id, username FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT balance, usdt_balance, id, username FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     return jsonify({
         'balance': round(user['usdt_balance'] or user['balance'], 2),
@@ -977,7 +985,7 @@ def api_data():
 @login_required
 def api_user_wallet():
     conn = get_db()
-    user = conn.execute('SELECT btc_balance, eth_balance, usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT btc_balance, eth_balance, usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     return jsonify({
         'success': True,
@@ -993,7 +1001,7 @@ def api_user_wallet():
 @login_required
 def api_wallet_all():
     conn = get_db()
-    rows = conn.execute('SELECT coin, balance FROM wallet_balances WHERE user_id=?', (current_user.id,)).fetchall()
+    rows = db_execute(conn, 'SELECT coin, balance FROM wallet_balances WHERE user_id=?', (current_user.id,)).fetchall()
     conn.close()
     balances = {row['coin']: row['balance'] for row in rows}
     result = []
@@ -1020,19 +1028,19 @@ def api_convert():
     if from_price <= 0 or to_price <= 0:
         return jsonify({'success': False, 'message': 'Invalid prices.'})
     conn = get_db()
-    from_row = conn.execute('SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?', (current_user.id, from_coin)).fetchone()
+    from_row = db_execute(conn, 'SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?', (current_user.id, from_coin)).fetchone()
     from_balance = from_row['balance'] if from_row else 0.0
     if from_balance < amount:
         conn.close()
         return jsonify({'success': False, 'message': f'Insufficient {from_coin} balance.'})
     converted_amount = (amount * from_price) / to_price
-    conn.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, from_coin))
-    conn.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+    db_execute(conn, 'UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, from_coin))
+    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
                  (current_user.id, to_coin, converted_amount, converted_amount))
     if from_coin == 'USDT':
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
     if to_coin == 'USDT':
-        conn.execute('UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (converted_amount, current_user.id))
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (converted_amount, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}'})
@@ -1079,7 +1087,7 @@ def api_deposit_request():
         return jsonify({'success': False, 'message': 'Amount must be positive'})
     conn = get_db()
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    conn.execute('INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO deposit_requests (user_id, amount, coin, tx_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                  (current_user.id, amount, coin, tx_hash, 'pending', now))
     conn.commit()
     conn.close()
@@ -1123,7 +1131,7 @@ def api_withdraw_request():
         return jsonify({'success': False, 'message': 'Invalid data'})
 
     conn = get_db()
-    user = conn.execute('SELECT usdt_balance, passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT usdt_balance, passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
     if not user:
         conn.close()
         return jsonify({'success': False, 'message': 'User not found'})
@@ -1141,7 +1149,7 @@ def api_withdraw_request():
         return jsonify({'success': False, 'message': 'Insufficient balance'})
 
     # Check for existing pending withdrawal
-    existing_pending = conn.execute('SELECT id FROM withdraw_requests WHERE user_id=? AND status="pending"', (current_user.id,)).fetchone()
+    existing_pending = db_execute(conn, 'SELECT id FROM withdraw_requests WHERE user_id=? AND status="pending"', (current_user.id,)).fetchone()
     if existing_pending:
         conn.close()
         return jsonify({'success': False, 'message': 'You already have a pending withdrawal request. Wait for admin approval first.'})
@@ -1149,10 +1157,10 @@ def api_withdraw_request():
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     
     # Deduct balance from BOTH tables immediately
-    conn.execute('UPDATE users SET usdt_balance = usdt_balance - ?, balance = balance - ? WHERE id=?', (amount, amount, current_user.id))
-    conn.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, coin))
+    db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance - ?, balance = balance - ? WHERE id=?', (amount, amount, current_user.id))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, coin))
     
-    conn.execute('INSERT INTO withdraw_requests (user_id, amount, address, coin, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO withdraw_requests (user_id, amount, address, coin, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                  (current_user.id, amount, address, coin, 'pending', now))
     conn.commit()
     conn.close()
@@ -1163,7 +1171,7 @@ def api_withdraw_request():
 @app.route('/api/deposit-addresses')
 def api_deposit_addresses():
     conn = get_db()
-    rows = conn.execute('SELECT coin, address FROM deposit_addresses').fetchall()
+    rows = db_execute(conn, 'SELECT coin, address FROM deposit_addresses').fetchall()
     conn.close()
     result = {row['coin']: row['address'] for row in rows}
     return jsonify(result)
@@ -1453,7 +1461,7 @@ def api_trade_resolve():
 @login_required
 def api_escrow_balance():
     conn = get_db()
-    user = conn.execute('SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     return jsonify({
         'wallet_balance': round(user['usdt_balance'] or 0.0, 2),
@@ -1492,7 +1500,7 @@ def api_escrow_order():
 @login_required
 def api_transactions():
     conn = get_db()
-    txs = conn.execute("SELECT * FROM transactions WHERE user_id=? AND type IN ('deposit','withdrawal','withdraw','trade_open','trade_profit','trade_loss','daily_income','plan_activate','plan_completed','position_stopped','trade_refund') ORDER BY id DESC LIMIT 50", (current_user.id,)).fetchall()
+    txs = db_execute(conn, "SELECT * FROM transactions WHERE user_id=? AND type IN ('deposit', 'withdrawal','withdraw','trade_open','trade_profit','trade_loss','daily_income','plan_activate','plan_completed','position_stopped','trade_refund') ORDER BY id DESC LIMIT 50", (current_user.id,)).fetchall()
     
     result = []
     for tx in txs:
@@ -1507,9 +1515,9 @@ def api_transactions():
         
         # If withdrawal, get real address and details from withdraw_requests
         if tx['type'] in ('withdrawal', 'withdraw', 'admin_deduction'):
-            withdraw = conn.execute('SELECT * FROM withdraw_requests WHERE user_id=? AND created_at LIKE ? ORDER BY id DESC LIMIT 1', (current_user.id, tx['created_at'][:10] + '%')).fetchone()
+            withdraw = db_execute(conn, 'SELECT * FROM withdraw_requests WHERE user_id=? AND created_at LIKE ? ORDER BY id DESC LIMIT 1', (current_user.id, tx['created_at'][:10] + '%')).fetchone()
             if not withdraw:
-                withdraw = conn.execute('SELECT * FROM withdraw_requests WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
+                withdraw = db_execute(conn, 'SELECT * FROM withdraw_requests WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
             if withdraw:
                 item['address'] = withdraw['address']
                 item['coin'] = withdraw['coin'] if 'coin' in withdraw.keys() else 'USDT'
@@ -1518,9 +1526,9 @@ def api_transactions():
         
         # If deposit, get real tx_hash from deposit_requests
         if tx['type'] == 'deposit':
-            deposit = conn.execute('SELECT * FROM deposit_requests WHERE user_id=? AND created_at LIKE ? ORDER BY id DESC LIMIT 1', (current_user.id, tx['created_at'][:10] + '%')).fetchone()
+            deposit = db_execute(conn, 'SELECT * FROM deposit_requests WHERE user_id=? AND created_at LIKE ? ORDER BY id DESC LIMIT 1', (current_user.id, tx['created_at'][:10] + '%')).fetchone()
             if not deposit:
-                deposit = conn.execute('SELECT * FROM deposit_requests WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
+                deposit = db_execute(conn, 'SELECT * FROM deposit_requests WHERE user_id=? ORDER BY id DESC LIMIT 1', (current_user.id,)).fetchone()
             if deposit:
                 item['tx_hash'] = deposit['tx_hash'] if 'tx_hash' in deposit.keys() else ''
                 item['coin'] = deposit['coin'] if 'coin' in deposit.keys() else 'USDT'
@@ -1529,9 +1537,9 @@ def api_transactions():
         
         # If trade, get trade details
         if 'trade' in tx['type']:
-            trade = conn.execute("SELECT * FROM trades WHERE user_id=? AND created_at LIKE ? LIMIT 1", (current_user.id, tx['created_at'][:10] + '%')).fetchone()
+            trade = db_execute(conn, "SELECT * FROM trades WHERE user_id=? AND created_at LIKE ? LIMIT 1", (current_user.id, tx['created_at'][:10] + '%')).fetchone()
             if not trade:
-                trade = conn.execute("SELECT * FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
+                trade = db_execute(conn, "SELECT * FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
             if trade:
                 item['symbol'] = trade['symbol']
                 item['trade_type'] = trade['trade_type']
@@ -1544,9 +1552,9 @@ def api_transactions():
         # If plan, get plan details by matching description
         if 'plan' in tx['type'] or 'income' in tx['type']:
             plan_name = tx['description'].replace('Activated ', '').replace('Daily income from ', '').replace('Plan completed: ', '').replace('Position stopped: ', '').strip()
-            plan = conn.execute("SELECT * FROM active_plans WHERE user_id=? AND plan_name=? ORDER BY id DESC LIMIT 1", (current_user.id, plan_name)).fetchone()
+            plan = db_execute(conn, "SELECT * FROM active_plans WHERE user_id=? AND plan_name=? ORDER BY id DESC LIMIT 1", (current_user.id, plan_name)).fetchone()
             if not plan:
-                plan = conn.execute("SELECT * FROM active_plans WHERE user_id=? ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
+                plan = db_execute(conn, "SELECT * FROM active_plans WHERE user_id=? ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
             if plan:
                 item['plan_name'] = plan['plan_name']
                 item['escrow_amount'] = plan['escrow_amount']
@@ -1675,7 +1683,7 @@ def api_activate_plan():
 def api_active_plans():
     process_active_plans()
     conn = get_db()
-    plans = conn.execute('SELECT * FROM active_plans WHERE user_id=? AND status=? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
+    plans = db_execute(conn, 'SELECT * FROM active_plans WHERE user_id=? AND status=? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
     conn.close()
     result = []
     for p in plans:
@@ -1698,7 +1706,7 @@ def api_active_plans():
 @login_required
 def plan_countdown(plan_id):
     conn = get_db()
-    plan = conn.execute('SELECT * FROM active_plans WHERE id=? AND user_id=? AND status=?', (plan_id, current_user.id, 'active')).fetchone()
+    plan = db_execute(conn, 'SELECT * FROM active_plans WHERE id=? AND user_id=? AND status=?', (plan_id, current_user.id, 'active')).fetchone()
     conn.close()
     if not plan:
         return "Plan not found", 404
@@ -1711,7 +1719,7 @@ def plan_countdown(plan_id):
 @login_required
 def api_positions_active():
     conn = get_db()
-    plans = conn.execute('SELECT * FROM active_plans WHERE user_id=? AND status=? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
+    plans = db_execute(conn, 'SELECT * FROM active_plans WHERE user_id=? AND status=? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
     conn.close()
     result = []
     for p in plans:
@@ -1733,7 +1741,7 @@ def api_positions_active():
 @login_required
 def api_stop_position(plan_id):
     conn = get_db()
-    plan = conn.execute('SELECT * FROM active_plans WHERE id=? AND user_id=? AND status=?', (plan_id, current_user.id, 'active')).fetchone()
+    plan = db_execute(conn, 'SELECT * FROM active_plans WHERE id=? AND user_id=? AND status=?', (plan_id, current_user.id, 'active')).fetchone()
     if not plan:
         conn.close()
         return jsonify({'success': False, 'message': 'Position not found'})
@@ -1756,7 +1764,7 @@ def api_stop_position(plan_id):
 @login_required
 def api_positions_history():
     conn = get_db()
-    plans = conn.execute('SELECT * FROM active_plans WHERE user_id=? AND status != ? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
+    plans = db_execute(conn, 'SELECT * FROM active_plans WHERE user_id=? AND status != ? ORDER BY id DESC', (current_user.id, 'active')).fetchall()
     conn.close()
     result = []
     for p in plans:
@@ -1782,7 +1790,7 @@ def before_request():
     if current_user.is_authenticated:
         conn = get_db()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        conn.execute('UPDATE users SET last_online=? WHERE id=?', (now_str, current_user.id))
+        db_execute(conn, 'UPDATE users SET last_online=? WHERE id=?', (now_str, current_user.id))
         conn.commit()
         conn.close()
     if current_user.is_authenticated and current_user.account_status != 'active':
@@ -1801,7 +1809,7 @@ def api_server_time():
 @login_required
 def api_trade_history():
     conn = get_db()
-    trades = conn.execute('SELECT * FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 50', (current_user.id,)).fetchall()
+    trades = db_execute(conn, 'SELECT * FROM trades WHERE user_id=? ORDER BY id DESC LIMIT 50', (current_user.id,)).fetchall()
     conn.close()
     result = []
     for t in trades:
@@ -1856,7 +1864,7 @@ def api_notifications():
     
     # Deposit & Withdrawal only
     conn = get_db()
-    transactions = conn.execute("SELECT * FROM transactions WHERE user_id=? AND type IN ('deposit', 'withdrawal') ORDER BY id DESC LIMIT 5", (current_user.id,)).fetchall()
+    transactions = db_execute(conn, "SELECT * FROM transactions WHERE user_id=? AND type IN ('deposit', 'withdrawal') ORDER BY id DESC LIMIT 5", (current_user.id,)).fetchall()
     conn.close()
     
     for tx in transactions:
@@ -1932,12 +1940,12 @@ def api_change_password():
     if len(new_password) < 8:
         return jsonify({'success': False, 'message': 'New password must be at least 8 characters'})
     conn = get_db()
-    user = conn.execute('SELECT password_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT password_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
     if not user or not check_password_hash(user['password_hash'], old_password):
         conn.close()
         return jsonify({'success': False, 'message': 'Old password is incorrect'})
     hashed = generate_password_hash(new_password, method='scrypt')
-    conn.execute('UPDATE users SET password_hash=? WHERE id=?', (hashed, current_user.id))
+    db_execute(conn, 'UPDATE users SET password_hash=? WHERE id=?', (hashed, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Password changed successfully'})
@@ -1956,7 +1964,7 @@ def api_change_password():
 @login_required
 def api_user_profile():
     conn = get_db()
-    user = conn.execute('SELECT id, username, email, real_name, phone, city, country, profile_pic, deposit_limit, withdraw_limit, status, login_time, last_online FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT id, username, email, real_name, phone, city, country, profile_pic, deposit_limit, withdraw_limit, status, login_time, last_online FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     if user:
         return jsonify({
@@ -1994,12 +2002,12 @@ def api_update_profile():
         return jsonify({'success': False, 'message': 'Email is required'})
 
     conn = get_db()
-    existing = conn.execute('SELECT id FROM users WHERE email=? AND id != ?', (email, current_user.id)).fetchone()
+    existing = db_execute(conn, 'SELECT id FROM users WHERE email=? AND id != ?', (email, current_user.id)).fetchone()
     if existing:
         conn.close()
         return jsonify({'success': False, 'message': 'Email already exists'})
 
-    conn.execute('UPDATE users SET real_name=?, phone=?, city=?, country=?, email=? WHERE id=?', (real_name, phone, city, country, email, current_user.id))
+    db_execute(conn, 'UPDATE users SET real_name=?, phone=?, city=?, country=?, email=? WHERE id=?', (real_name, phone, city, country, email, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Profile updated successfully'})
@@ -2023,7 +2031,7 @@ def api_upload_profile_pic():
     file.save(path)
     profile_pic = '/' + path.replace('\\', '/')
     conn = get_db()
-    conn.execute('UPDATE users SET profile_pic=? WHERE id=?', (profile_pic, current_user.id))
+    db_execute(conn, 'UPDATE users SET profile_pic=? WHERE id=?', (profile_pic, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'profile_pic': profile_pic, 'message': 'Profile picture updated successfully'})
@@ -2033,7 +2041,7 @@ def api_upload_profile_pic():
 @app.route('/api/get-settings')
 def api_get_settings():
     conn = get_db()
-    rows = conn.execute('SELECT key, value FROM settings').fetchall()
+    rows = db_execute(conn, 'SELECT key, value FROM settings').fetchall()
     conn.close()
     result = {row['key']: row['value'] for row in rows}
     # Ensure subadmin_system_enabled has default
@@ -2055,8 +2063,8 @@ def api_admin_update_settings():
             telegram = 'https://t.me/' + telegram
 
     conn = get_db()
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
+    db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_link', ?)", (telegram,))
+    db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('whatsapp_number', ?)", (whatsapp,))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Settings updated'})
@@ -2091,11 +2099,11 @@ def api_chat_send():
     now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     conn = get_db()
     if recipient_id:
-        user_exists = conn.execute('SELECT id FROM users WHERE id=?', (recipient_id,)).fetchone()
+        user_exists = db_execute(conn, 'SELECT id FROM users WHERE id=?', (recipient_id,)).fetchone()
         if not user_exists:
             conn.close()
             return jsonify({'success': False, 'message': 'User not found'}), 404
-    conn.execute('INSERT INTO chat_messages (user_id, sender, message, created_at) VALUES (?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO chat_messages (user_id, sender, message, created_at) VALUES (?, ?, ?, ?)',
                  (recipient_id, sender, message, now_str))
     conn.commit()
     conn.close()
@@ -2106,7 +2114,7 @@ def api_chat_send():
 def api_chat_messages():
     if current_user.is_authenticated:
         conn = get_db()
-        rows = conn.execute('SELECT * FROM chat_messages WHERE user_id=? ORDER BY id ASC', (current_user.id,)).fetchall()
+        rows = db_execute(conn, 'SELECT * FROM chat_messages WHERE user_id=? ORDER BY id ASC', (current_user.id,)).fetchall()
         conn.close()
     elif session.get('is_admin_logged'):
         try:
@@ -2119,14 +2127,14 @@ def api_chat_messages():
         admin_id = session.get('admin_user_id')
         admin_role = session.get('admin_role', 'admin')
         if admin_role == 'subadmin':
-            assigned = conn.execute('SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
+            assigned = db_execute(conn, 'SELECT assigned_admin_id FROM users WHERE id=?', (user_id,)).fetchone()
             if not assigned or assigned['assigned_admin_id'] != admin_id:
                 conn.close()
                 return jsonify([])
-        rows = conn.execute('SELECT * FROM chat_messages WHERE user_id=? ORDER BY id ASC', (user_id,)).fetchall()
+        rows = db_execute(conn, 'SELECT * FROM chat_messages WHERE user_id=? ORDER BY id ASC', (user_id,)).fetchall()
         if rows:
             latest_id = rows[-1]['id']
-            conn.execute('INSERT OR REPLACE INTO admin_chat_seen (user_id, last_seen_chat_id) VALUES (?, ?)', (user_id, latest_id))
+            db_execute(conn, 'INSERT OR REPLACE INTO admin_chat_seen (user_id, last_seen_chat_id) VALUES (?, ?)', (user_id, latest_id))
             conn.commit()
         conn.close()
     else:
@@ -2152,7 +2160,7 @@ def chat_page():
 @app.route('/support')
 def support_redirect():
     conn = get_db()
-    settings = {row['key']: row['value'] for row in conn.execute('SELECT key, value FROM settings').fetchall()}
+    settings = {row['key']: row['value'] for row in db_execute(conn, 'SELECT key, value FROM settings').fetchall()}
     conn.close()
 
     telegram = settings.get('telegram_link', '').strip()
@@ -2180,16 +2188,16 @@ def api_admin_unread_counts():
     conn = get_db()
 
     if admin_role == 'admin':
-        max_user_id = conn.execute('SELECT MAX(id) as max_id FROM users').fetchone()['max_id'] or 0
-        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status="pending"').fetchone()['cnt']
-        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status="pending"').fetchone()['cnt']
-        max_chat_id = conn.execute('SELECT MAX(id) as max_id FROM chat_messages').fetchone()['max_id'] or 0
+        max_user_id = db_execute(conn, 'SELECT MAX(id, ()) as max_id FROM users').fetchone()['max_id'] or 0
+        pending_deposits = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM deposit_requests WHERE status="pending"').fetchone()['cnt']
+        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM withdraw_requests WHERE status="pending"').fetchone()['cnt']
+        max_chat_id = db_execute(conn, 'SELECT MAX(id, ()) as max_id FROM chat_messages').fetchone()['max_id'] or 0
     else:
         # Sub-admin: only their assigned customers
-        max_user_id = conn.execute('SELECT MAX(u.id) as max_id FROM users u WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
-        pending_deposits = conn.execute('SELECT COUNT(*) as cnt FROM deposit_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
-        pending_withdrawals = conn.execute('SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
-        max_chat_id = conn.execute('SELECT MAX(cm.id) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
+        max_user_id = db_execute(conn, 'SELECT MAX(u.id, ()) as max_id FROM users u WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
+        pending_deposits = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM deposit_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
+        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM withdraw_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
+        max_chat_id = db_execute(conn, 'SELECT MAX(cm.id, ()) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
 
     conn.close()
     return jsonify({
@@ -2207,7 +2215,7 @@ def api_admin_chat_unread():
     if not session.get('is_admin_logged'):
         return jsonify([])
     conn = get_db()
-    rows = conn.execute('SELECT user_id, MAX(id) as latest_chat_id FROM chat_messages GROUP BY user_id').fetchall()
+    rows = db_execute(conn, 'SELECT user_id, MAX(id) as latest_chat_id FROM chat_messages GROUP BY user_id').fetchall()
     conn.close()
     return jsonify([{'user_id': r['user_id'], 'latest_chat_id': r['latest_chat_id']} for r in rows])
 
@@ -2221,13 +2229,13 @@ def forgot_password_request():
     if not identifier:
         return jsonify({'success': False, 'message': 'Identifier is required'}), 400
     conn = get_db()
-    user = conn.execute('SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
+    user = db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
     conn.close()
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
     reset_code = str(_random.randint(100000, 999999))
     conn = get_db()
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('reset_code_' || ?, ?)", (str(user['id']), reset_code))
+    db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('reset_code_' || ?, ?)", (str(user['id']), reset_code))
     conn.commit()
     conn.close()
     print(f"Reset code for {identifier}: {reset_code}")
@@ -2245,17 +2253,17 @@ def forgot_password_reset():
     if len(new_password) < 8:
         return jsonify({'success': False, 'message': 'Password must be 8+ characters'}), 400
     conn = get_db()
-    user = conn.execute('SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
+    user = db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
     if not user:
         conn.close()
         return jsonify({'success': False, 'message': 'User not found'}), 404
-    stored = conn.execute("SELECT value FROM settings WHERE key='reset_code_' || ?", (str(user['id']),)).fetchone()
+    stored = db_execute(conn, "SELECT value FROM settings WHERE key='reset_code_' || ?", (str(user['id']),)).fetchone()
     if not stored or stored['value'] != code:
         conn.close()
         return jsonify({'success': False, 'message': 'Invalid code'}), 400
     hashed = generate_password_hash(new_password, method='scrypt')
-    conn.execute('UPDATE users SET password_hash=? WHERE id=?', (hashed, user['id']))
-    conn.execute("DELETE FROM settings WHERE key='reset_code_' || ?", (str(user['id']),))
+    db_execute(conn, 'UPDATE users SET password_hash=? WHERE id=?', (hashed, user['id']))
+    db_execute(conn, "DELETE FROM settings WHERE key='reset_code_' || ?", (str(user['id']),))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Password reset!'})
@@ -2269,7 +2277,7 @@ def api_email_verify_request():
         return jsonify({'success': False, 'message': 'Email or username is required'}), 400
     
     conn = get_db()
-    user = conn.execute('SELECT id, email FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
+    user = db_execute(conn, 'SELECT id, email FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
     conn.close()
     
     if not user:
@@ -2278,7 +2286,7 @@ def api_email_verify_request():
     code = str(random_module.randint(100000, 999999))
     
     conn = get_db()
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('verify_code_' || ?, ?)", (str(user['id']), code))
+    db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('verify_code_' || ?, ?)", (str(user['id']), code))
     conn.commit()
     conn.close()
     
@@ -2294,13 +2302,13 @@ def api_email_verify():
     code = data.get('code', '').strip()
     
     conn = get_db()
-    user = conn.execute('SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
+    user = db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
     
     if not user:
         conn.close()
         return jsonify({'success': False, 'message': 'User not found'}), 404
     
-    stored = conn.execute("SELECT value FROM settings WHERE key='verify_code_' || ?", (str(user['id']),)).fetchone()
+    stored = db_execute(conn, "SELECT value FROM settings WHERE key='verify_code_' || ?", (str(user['id']),)).fetchone()
     conn.close()
     
     if stored and stored['value'] == code:
@@ -2323,14 +2331,14 @@ def forgot_password():
             return redirect(url_for('login'))
 
         conn = get_db()
-        user = conn.execute('SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
+        user = db_execute(conn, 'SELECT id FROM users WHERE username=? OR email=?', (identifier, identifier)).fetchone()
         if not user:
             conn.close()
             flash('User not found.', 'error')
             return redirect(url_for('login'))
 
         hashed = generate_password_hash(new_password, method='scrypt')
-        conn.execute('UPDATE users SET password_hash=? WHERE id=?', (hashed, user['id']))
+        db_execute(conn, 'UPDATE users SET password_hash=? WHERE id=?', (hashed, user['id']))
         conn.commit()
         conn.close()
         flash('Password reset successfully. Please login.', 'success')
@@ -2343,7 +2351,7 @@ def forgot_password():
 @login_required
 def kyc_status():
     conn = get_db()
-    user = conn.execute('SELECT kyc_status, kyc_doc_path, kyc_submitted_at, real_name FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT kyc_status, kyc_doc_path, kyc_submitted_at, real_name FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
@@ -2361,7 +2369,7 @@ def admin_approve_kyc(user_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    conn.execute("UPDATE users SET kyc_status='approved' WHERE id=?", (user_id,))
+    db_execute(conn, "UPDATE users SET kyc_status='approved' WHERE id=?", (user_id,))
     conn.commit()
     conn.close()
     return redirect(url_for('admin_dashboard'))
@@ -2371,7 +2379,7 @@ def admin_reject_kyc(user_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    conn.execute("UPDATE users SET kyc_status='rejected' WHERE id=?", (user_id,))
+    db_execute(conn, "UPDATE users SET kyc_status='rejected' WHERE id=?", (user_id,))
     conn.commit()
     conn.close()
     return redirect(url_for('admin_dashboard'))
@@ -2392,7 +2400,7 @@ def change_passcode():
         return jsonify({'success': False, 'message': 'New passcode and confirm passcode do not match.'}), 400
 
     conn = get_db()
-    user = conn.execute('SELECT passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
     if not user:
         conn.close()
         return jsonify({'success': False, 'message': 'User not found'}), 404
@@ -2404,7 +2412,7 @@ def change_passcode():
             return jsonify({'success': False, 'message': 'Old passcode is incorrect'}), 400
 
     new_hash = generate_password_hash(new_passcode, method='scrypt')
-    conn.execute('UPDATE users SET passcode_hash=? WHERE id=?', (new_hash, current_user.id))
+    db_execute(conn, 'UPDATE users SET passcode_hash=? WHERE id=?', (new_hash, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Passcode updated successfully.'})
@@ -2415,7 +2423,7 @@ def change_passcode():
 @login_required
 def passcode_status():
     conn = get_db()
-    user = conn.execute('SELECT passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT passcode_hash FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     has_passcode = bool(user and user['passcode_hash'])
     return jsonify({'success': True, 'has_passcode': has_passcode})
@@ -2431,7 +2439,7 @@ def set_anti_phishing():
     if len(code) < 4 or len(code) > 20:
         return jsonify({'success': False, 'message': 'Code must be 4-20 characters'}), 400
     conn = get_db()
-    conn.execute('UPDATE users SET anti_phishing_code=? WHERE id=?', (code, current_user.id))
+    db_execute(conn, 'UPDATE users SET anti_phishing_code=? WHERE id=?', (code, current_user.id))
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'message': 'Anti-phishing code saved successfully'})
@@ -2440,7 +2448,7 @@ def set_anti_phishing():
 @login_required
 def anti_phishing_status():
     conn = get_db()
-    user = conn.execute('SELECT anti_phishing_code FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT anti_phishing_code FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     return jsonify({'success': True, 'anti_phishing_code': user['anti_phishing_code'] if user else ''})
 
@@ -2450,7 +2458,7 @@ def anti_phishing_status():
 @login_required
 def user_devices():
     conn = get_db()
-    user = conn.execute('SELECT ip_address, login_time, last_online, status FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT ip_address, login_time, last_online, status FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
@@ -2475,7 +2483,7 @@ def user_devices():
 def account_activity():
     conn = get_db()
     # Get latest 20 transactions for this user
-    txs = conn.execute('SELECT * FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 20', (current_user.id,)).fetchall()
+    txs = db_execute(conn, 'SELECT * FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 20', (current_user.id,)).fetchall()
     conn.close()
 
     activities = []
@@ -2511,7 +2519,7 @@ def api_save_debit_card():
     
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
-    conn.execute('''INSERT INTO debit_cards (user_id, card_name, card_number, card_expiry, card_cvc, card_address, created_at) 
+    db_execute(conn, '''INSERT INTO debit_cards (user_id, card_name, card_number, card_expiry, card_cvc, card_address, created_at) 
                     VALUES (?, ?, ?, ?, ?, ?, ?)''',
                  (current_user.id, card_name, card_number, card_expiry, card_cvc, card_address, now_str))
     conn.commit()
@@ -2542,7 +2550,7 @@ def api_save_bank_account():
     
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
-    conn.execute('''INSERT INTO bank_accounts (user_id, account_holder, bank_name, account_number, routing_number, account_type, billing_address, created_at) 
+    db_execute(conn, '''INSERT INTO bank_accounts (user_id, account_holder, bank_name, account_number, routing_number, account_type, billing_address, created_at) 
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
                  (current_user.id, account_holder, bank_name, account_number, routing_number, account_type, billing_address, now_str))
     conn.commit()
@@ -2558,13 +2566,13 @@ def api_2fa_enable():
     code = data.get('code', '').strip()
     
     conn = get_db()
-    stored = conn.execute("SELECT value FROM settings WHERE key='verify_code_' || ?", (str(current_user.id),)).fetchone()
+    stored = db_execute(conn, "SELECT value FROM settings WHERE key='verify_code_' || ?", (str(current_user.id),)).fetchone()
     
     if not stored or stored['value'] != code:
         conn.close()
         return jsonify({'success': False, 'message': 'Invalid code'}), 400
     
-    conn.execute('UPDATE users SET twofa_enabled=1 WHERE id=?', (current_user.id,))
+    db_execute(conn, 'UPDATE users SET twofa_enabled=1 WHERE id=?', (current_user.id,))
     conn.commit()
     conn.close()
     
@@ -2578,7 +2586,7 @@ def api_2fa_verify_login():
     code = data.get('code', '').strip()
     
     conn = get_db()
-    stored = conn.execute("SELECT value FROM settings WHERE key='verify_code_' || ?", (str(user_id),)).fetchone()
+    stored = db_execute(conn, "SELECT value FROM settings WHERE key='verify_code_' || ?", (str(user_id),)).fetchone()
     conn.close()
     
     if stored and stored['value'] == code:
@@ -2599,7 +2607,7 @@ def api_register_verify_request():
     
     # Store temporarily
     conn = get_db()
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('register_verify_' || ?, ?)", (email, code))
+    db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES ('register_verify_' || ?, ?)", (email, code))
     conn.commit()
     conn.close()
     
@@ -2616,7 +2624,7 @@ def api_register_verify():
     code = data.get('code', '').strip()
     
     conn = get_db()
-    stored = conn.execute("SELECT value FROM settings WHERE key='register_verify_' || ?", (email,)).fetchone()
+    stored = db_execute(conn, "SELECT value FROM settings WHERE key='register_verify_' || ?", (email,)).fetchone()
     conn.close()
     
     if stored and stored['value'] == code:
@@ -2634,7 +2642,7 @@ def favicon():
 def api_trade_cancel(trade_id):
     try:
         conn = get_db()
-        conn.execute('PRAGMA busy_timeout = 10000;')
+        db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
         cur = conn.cursor()
         
         trade = cur.execute("SELECT * FROM trades WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id)).fetchone()
@@ -2673,7 +2681,7 @@ def api_kyc_list():
     if not session.get('is_admin_logged'):
         return jsonify([])
     conn = get_db()
-    kyc_requests = conn.execute("SELECT * FROM users WHERE kyc_status='pending' ORDER BY kyc_submitted_at DESC").fetchall()
+    kyc_requests = db_execute(conn, "SELECT * FROM users WHERE kyc_status='pending' ORDER BY kyc_submitted_at DESC", ()).fetchall()
     conn.close()
     result = []
     for k in kyc_requests:
@@ -2696,17 +2704,17 @@ def api_toggle_withdraw_lock():
     conn = get_db()
     key = f"withdraw_lock_{current_user.id}"
     
-    current = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    current = db_execute(conn, "SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     
     if action == 'on':
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'on')", (key,))
+        db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'on')", (key,))
     elif action == 'off':
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'off')", (key,))
+        db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'off')", (key,))
     elif action == 'toggle':
         if current and current['value'] == 'on':
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'off')", (key,))
+            db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'off')", (key,))
         else:
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'on')", (key,))
+            db_execute(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, 'on')", (key,))
     
     conn.commit()
     conn.close()
@@ -2719,7 +2727,7 @@ def api_toggle_withdraw_lock():
 def api_withdraw_lock_status():
     conn = get_db()
     key = f"withdraw_lock_{current_user.id}"
-    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    row = db_execute(conn, "SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     conn.close()
     
     enabled = row and row['value'] == 'on'
@@ -2788,7 +2796,7 @@ def submit_kyc():
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sql = "UPDATE users SET kyc_status='pending', kyc_doc_path=?, kyc_id_front_path=?, kyc_id_back_path=?, kyc_selfie_path=?, kyc_submitted_at=?, real_name=?, kyc_dob=?, kyc_nationality=?, kyc_address_line1=?, kyc_address_city=?, kyc_address_state=?, kyc_address_postal=?, kyc_address_country=?, kyc_id_type=?, kyc_id_number=? WHERE id=?"
     conn = get_db()
-    conn.execute(sql, (doc_path, id_front_path, id_back_path, selfie_path, now_str, full_name, dob, nationality, address_line1, request.form.get('address_city', ''), request.form.get('address_state', ''), request.form.get('address_postal', ''), request.form.get('address_country', ''), request.form.get('id_type', ''), id_number, current_user.id))
+    db_execute(conn, sql, (doc_path, id_front_path, id_back_path, selfie_path, now_str, full_name, dob, nationality, address_line1, request.form.get('address_city', ''), request.form.get('address_state', ''), request.form.get('address_postal', ''), request.form.get('address_country', ''), request.form.get('id_type', ''), id_number, current_user.id))
     conn.commit()
     conn.close()
     
