@@ -2763,6 +2763,7 @@ def api_admin_lease_timer():
             row = db_execute(conn, "SELECT id, days, warning_days, status, updated_at FROM admin_lease_timer WHERE id = 1").fetchone()
 
         def serialize(r):
+            from datetime import datetime, timedelta, timezone
             if hasattr(r, 'keys'):
                 days = r['days']
                 warn = r['warning_days']
@@ -2770,10 +2771,31 @@ def api_admin_lease_timer():
                 updated = r['updated_at']
             else:
                 days, warn, status, updated = r[1], r[2], r[3], r[4]
+            days = int(days)
+            warn = int(warn)
+            active = status == 'active'
+            now_utc = datetime.now(timezone.utc)
+            base_dt = updated if hasattr(updated, 'timestamp') else now_utc
+            if getattr(base_dt, 'tzinfo', None) is None:
+                base_dt = base_dt.replace(tzinfo=timezone.utc)
+            expires_dt = base_dt + timedelta(days=days)
+            rem_sec = max(0, int((expires_dt - now_utc).total_seconds())) if active else 0
+            rem_days = (rem_sec // 86400) if active else 0
+            expired = bool(active and now_utc >= expires_dt)
+            warning = bool(active and (not expired) and (rem_days <= warn))
             return {
-                'days': int(days),
-                'warning_days': int(warn),
+                'active': active,
+                'enabled': active,
+                'days': days,
+                'lease_days': days,
+                'warning_days': warn,
                 'status': status,
+                'expires_at': expires_dt.isoformat() if active else None,
+                'remaining_seconds': rem_sec,
+                'remaining_days': rem_days,
+                'days_remaining': rem_days,
+                'expired': expired,
+                'warning': warning,
                 'updated_at': str(updated) if updated else None,
             }
 
