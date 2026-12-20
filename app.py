@@ -1340,10 +1340,19 @@ def api_trade():
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                 (current_user.id, 'trade_open', -total_cost, f'Trade opened ({trade_type.upper()}) ${total_cost:.2f}', now_str))
-    cur.execute('''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
-                (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str))
-    trade_id = cur.lastrowid
+    if USE_POSTGRES:
+        row = db_execute(
+            conn,
+            '''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?) RETURNING id''',
+            (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str),
+        ).fetchone()
+        trade_id = row['id'] if hasattr(row, 'keys') else row[0]
+    else:
+        cur.execute('''INSERT INTO trades (user_id, symbol, trade_type, amount, price, duration, profit_percent, status, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
+                    (current_user.id, symbol, trade_type, amount, price, duration, profit_percent, now_str))
+        trade_id = cur.lastrowid
     conn.commit()
     sync_balance(current_user.id)
     conn.commit()
