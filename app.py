@@ -751,7 +751,7 @@ def admin_dashboard():
                 coin = request.form.get('coin')
                 new_addr = request.form.get('new_address', '').strip()
                 if coin in ('BTC', 'ETH', 'USDT') and new_addr:
-                    db_execute(conn, 'INSERT OR REPLACE INTO deposit_addresses (coin, address) VALUES (?, ?)', (coin, new_addr))
+                    db_execute(conn, 'INSERT INTO deposit_addresses (coin, address) VALUES (?, ?) ON CONFLICT (coin) DO UPDATE SET address = EXCLUDED.address', (coin, new_addr))
                     conn.commit()
 
         elif action == 'create_subadmin':
@@ -2188,7 +2188,7 @@ def api_admin_unread_counts():
     conn = get_db()
 
     if admin_role == 'admin':
-        max_user_id = db_execute(conn, 'SELECT MAX(id, ()) as max_id FROM users').fetchone()['max_id'] or 0
+        max_user_id = db_execute(conn, 'SELECT MAX(id) as max_id FROM users').fetchone()['max_id'] or 0
         pending_deposits = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM deposit_requests WHERE status="pending"').fetchone()['cnt']
         pending_withdrawals = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM withdraw_requests WHERE status="pending"').fetchone()['cnt']
         max_chat_id = db_execute(conn, 'SELECT MAX(id, ()) as max_id FROM chat_messages').fetchone()['max_id'] or 0
