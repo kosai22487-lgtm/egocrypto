@@ -506,7 +506,20 @@ async function resolveTrade(tradeId) {
                 const rawType = (document.getElementById('resType')?.innerText || '').toUpperCase();
                 const posText = res.position_label || (rawType.includes('SELL') || rawType.includes('SHORT') ? 'SELL / SHORT' : 'BUY / LONG');
                 const mktNum = Number(res.market_price || currentPrice || 0);
-                const liqNum = Math.abs(Number(res.liquidate_amount ?? res.profit_amount ?? 0));
+                const domAmtText = (
+                    document.getElementById('resAmount')?.innerText ||
+                    document.getElementById('resInvestment')?.innerText ||
+                    document.getElementById('tradeAmount')?.value ||
+                    ''
+                ).replace(/[^0-9.]/g, '');
+                const liqNum = Math.abs(Number(
+                    res.liquidate_amount ??
+                    res.invested_usdt ??
+                    res.amount ??
+                    (domAmtText ? parseFloat(domAmtText) : 0) ??
+                    res.profit_amount ??
+                    0
+                ));
                 document.getElementById('modalTitle').innerText = "Sorry, You lost this position";
                 document.getElementById('modalSubtitle').innerText = "Sorry, You lost this position";
                 iconContainer.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 mt-1";
