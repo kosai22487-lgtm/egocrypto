@@ -431,7 +431,7 @@ def login():
             row = cur.fetchone()
 
             if not row or not check_password_hash(row['password_hash'], password):
-                flash('Username သို့မဟုတ် Password မှားယွင်းနေပါသည်။', 'danger')
+                flash('Invalid username or password.', 'danger')
                 return render_template('login.html'), 401
 
             twofa_enabled = bool(row.get('twofa_enabled', 0)) if isinstance(row, dict) else bool(row['twofa_enabled'])
@@ -469,7 +469,7 @@ def login():
         except Exception as e:
             conn.rollback()
             app.logger.exception('Login failed: %s', e)
-            flash('Login ဝင်ရာတွင် စနစ်ပိုင်း အမှားဖြစ်နေပါသည်။', 'danger')
+            flash('An error occurred while logging in.', 'danger')
             return render_template('login.html'), 500
         finally:
             conn.close()
