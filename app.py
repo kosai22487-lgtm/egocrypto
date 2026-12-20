@@ -52,20 +52,29 @@ PLAN_DATA = {
 
 
 def sync_balance(user_id):
-    """Sync all balance fields to match wallet_balances"""
+    """Sync users balance fields only when a USDT wallet_balances row exists."""
     try:
         conn = get_db()
         if not USE_POSTGRES:
             db_execute(conn, 'PRAGMA busy_timeout = 10000;', ())
-        wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-        wallet_bal = float(wallet['balance']) if wallet and wallet['balance'] is not None else 0.0
-        db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (wallet_bal, wallet_bal, user_id))
+        wallet = db_execute(
+            conn,
+            "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'",
+            (user_id,),
+        ).fetchone()
+        if wallet is None or wallet['balance'] is None:
+            conn.close()
+            return
+        wallet_bal = round(float(wallet['balance']), 2)
+        db_execute(
+            conn,
+            'UPDATE users SET usdt_balance=?, balance=? WHERE id=?',
+            (wallet_bal, wallet_bal, user_id),
+        )
         conn.commit()
         conn.close()
     except Exception as e:
         print(f"Sync error: {e}")
-
-
 
 def db_execute(conn, sql, params=None):
     cur = conn.cursor()
