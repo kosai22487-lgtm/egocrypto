@@ -675,36 +675,39 @@ def admin_dashboard():
         if action in ['add_balance', 'take_balance']:
             try:
                 amt = float(request.form.get('amount', 0))
-                cur = conn.cursor()
+                if amt <= 0:
+                    raise ValueError("Amount must be positive")
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                
+                wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+                if wallet is not None and wallet['balance'] is not None:
+                    current_bal = float(wallet['balance'])
+                else:
+                    u_row = db_execute(conn, "SELECT usdt_balance, balance FROM users WHERE id=?", (user_id,)).fetchone()
+                    current_bal = float((u_row['usdt_balance'] if u_row and u_row['usdt_balance'] is not None else (u_row['balance'] if u_row and u_row['balance'] is not None else 0)))
                 if action == 'add_balance':
-                    # Add to wallet_balances and sync
-                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-                    wallet_bal = wallet['balance'] if wallet else 0
-                    new_bal = round(wallet_bal + amt, 2)
-                    
-                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
-                    cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                                (user_id, 'deposit', amt, 'Deposit', now_str))
+                    new_bal = round(current_bal + amt, 2)
+                    if wallet is not None:
+                        db_execute(conn, "UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                    else:
+                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?)", (user_id, new_bal))
+                    db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                               (user_id, 'deposit', amt, 'Deposit', now_str))
                 elif action == 'take_balance':
-                    wallet = cur.execute("SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
-                    wallet_bal = wallet['balance'] if wallet else 0
-                    
-                    if wallet_bal < amt:
+                    if current_bal < amt:
                         conn.close()
                         return redirect(url_for('admin_dashboard'))
-                    
-                    new_bal = round(wallet_bal - amt, 2)
-                    
-                    cur.execute("UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
-                    cur.execute('UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
-                                (user_id, 'withdrawal', -amt, 'Withdrawal', now_str))
-                
+                    new_bal = round(current_bal - amt, 2)
+                    if wallet is not None:
+                        db_execute(conn, "UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                    else:
+                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?)", (user_id, new_bal))
+                    db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                               (user_id, 'withdrawal', -amt, 'Withdrawal', now_str))
                 conn.commit()
             except Exception as e:
+                conn.rollback()
                 print(f"Balance error: {e}")
         elif action == 'set_result':
             forced_res = request.form.get('forced_result', 'auto')
