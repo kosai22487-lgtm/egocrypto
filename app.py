@@ -1406,6 +1406,8 @@ def api_resolve_trade_by_id(trade_id):
     sync_balance(current_user.id)
     return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
                     'profit_amount': profit_amount,
+                    'invested_usdt': invested_usdt,
+                    'liquidate_amount': 0 if is_win else invested_usdt,
                     'new_balance': round(user_updated['usdt_balance'], 2)})
 
 
@@ -1460,6 +1462,8 @@ def api_trade_resolve():
     sync_balance(current_user.id)
     return jsonify({'success': True, 'result': 'win' if is_win else 'loss',
                     'profit_amount': profit_amount,
+                    'invested_usdt': invested_usdt,
+                    'liquidate_amount': 0 if is_win else invested_usdt,
                     'new_balance': round(user_updated['usdt_balance'], 2)})
 
 
