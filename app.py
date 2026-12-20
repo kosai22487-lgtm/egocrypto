@@ -619,7 +619,7 @@ def admin_login_page():
         user = request.form.get('username', '').strip()
         pwd = request.form.get('password', '').strip()
         conn = get_db()
-        row = db_execute(conn, 'SELECT * FROM users WHERE username=? AND role IN ("admin", "subadmin")', (user,)).fetchone()
+        row = db_execute(conn, "SELECT * FROM users WHERE username=? AND role IN ('admin', 'subadmin')", (user,)).fetchone()
         if row and check_password_hash(row['password_hash'], pwd):
             session['is_admin_logged'] = True
             session['admin_user_id'] = row['id']
