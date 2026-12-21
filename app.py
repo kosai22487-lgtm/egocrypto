@@ -1286,40 +1286,68 @@ def trading_data(coin_id):
         'shopify': 'SHOP',
         'zoom': 'ZM'
     }
-    symbol = symbol_map.get(coin_id, 'DOGE-USD')
-    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range=2d'
-    headers = {'User-Agent': 'Mozilla/5.0'}
-    try:
-        resp = requests.get(url, headers=headers, timeout=10)
-        data = resp.json()
-        if data.get('chart', {}).get('result'):
-            result = data['chart']['result'][0]
-            timestamps = result['timestamp']
-            quote = result['indicators']['quote'][0]
-            ohlc = []
-            for i in range(len(timestamps)):
-                if quote['open'][i] is not None:
-                    ohlc.append([
-                        int(timestamps[i]),
-                        float(quote['open'][i]),
-                        float(quote['high'][i]),
-                        float(quote['low'][i]),
-                        float(quote['close'][i])
-                    ])
-            if len(ohlc) > 2:
-                current_price = ohlc[-1][4]
-                resp = jsonify({'success': True, 'ohlc': ohlc[-200:], 'current_price': current_price, 'fallback': 'none'})
-                resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-                return resp
-            else:
-                raise Exception('Not enough data')
-        else:
-            raise Exception('Yahoo Finance error')
-    except Exception as e:
-        print("Yahoo Finance error:", str(e))
-        resp = jsonify({'success': True, 'ohlc': [], 'current_price': 0, 'fallback': 'cache_or_synth', 'stale': True})
-        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-        return resp
+    symbol = symbol_map.get(coin_id.lower() if isinstance(coin_id, str) else coin_id, 'DOGE-USD')
+    is_equity_or_metal = symbol.endswith('=F') or (not symbol.endswith('-USD'))
+    rng = '1mo' if is_equity_or_metal else '14d'
+    urls = [
+        f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range={rng}',
+        f'https://query2.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1h&range={rng}',
+    ]
+    headers = {'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'}
+    if not hasattr(trading_data, '_cache'):
+        trading_data._cache = {}
+    cache_key = f"{symbol}:{rng}"
+
+    for url in urls:
+        try:
+            resp = requests.get(url, headers=headers, timeout=5)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if data.get('chart', {}).get('result'):
+                result = data['chart']['result'][0]
+                timestamps = result.get('timestamp') or []
+                quotes = result.get('indicators', {}).get('quote') or []
+                quote = quotes[0] if quotes else {}
+                ohlc = []
+                for i in range(len(timestamps)):
+                    o = quote.get('open', [None])[i] if i < len(quote.get('open', [])) else None
+                    h = quote.get('high', [None])[i] if i < len(quote.get('high', [])) else None
+                    l = quote.get('low', [None])[i] if i < len(quote.get('low', [])) else None
+                    c = quote.get('close', [None])[i] if i < len(quote.get('close', [])) else None
+                    if o is not None and c is not None:
+                        ohlc.append([
+                            int(timestamps[i]),
+                            float(o),
+                            float(h if h is not None else max(o, c)),
+                            float(l if l is not None else min(o, c)),
+                            float(c),
+                        ])
+                if len(ohlc) > 2:
+                    trimmed = ohlc[-200:]
+                    current_price = trimmed[-1][4]
+                    trading_data._cache[cache_key] = {'ohlc': trimmed, 'current_price': current_price}
+                    resp_out = jsonify({'success': True, 'ohlc': trimmed, 'current_price': current_price, 'fallback': 'none'})
+                    resp_out.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+                    return resp_out
+        except Exception as e:
+            print("Yahoo Finance error:", url, str(e))
+
+    cached = trading_data._cache.get(cache_key)
+    if cached:
+        resp_out = jsonify({
+            'success': True,
+            'ohlc': cached['ohlc'],
+            'current_price': cached['current_price'],
+            'fallback': 'server_cache',
+            'stale': True,
+        })
+        resp_out.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        return resp_out
+
+    resp_out = jsonify({'success': True, 'ohlc': [], 'current_price': 0, 'fallback': 'cache_or_synth', 'stale': True})
+    resp_out.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp_out
 
 @app.route('/api/trade', methods=['POST'])
 @login_required

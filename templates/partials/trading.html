@@ -325,7 +325,13 @@ async function loadChartData() {
         }
         if (deduped.length > 0) {
             if (candleSeries && typeof candleSeries.setData === 'function') {
-                candleSeries.setData(deduped);
+                if (chart && typeof chart.priceScale === 'function') {
+            try { chart.priceScale('right').applyOptions({ autoScale: true }); } catch (_) {}
+        }
+        candleSeries.setData(deduped);
+        if (chart && chart.timeScale && Array.isArray(deduped) && deduped.length > 10) {
+            try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, deduped.length - 120), to: deduped.length - 1 }); } catch (_) {}
+        }
             }
             currentPrice = deduped[deduped.length - 1].close;
             const firstOpen = deduped[0].open;
