@@ -177,8 +177,11 @@ def init_db():
     except:
         pass
 
-    cur.execute('PRAGMA journal_mode=WAL;')
-    cur.fetchall()
+    try:
+        cur.execute('PRAGMA journal_mode=WAL;')
+        cur.fetchall()
+    except Exception:
+        pass
 
     cur.execute('''CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,8 +237,16 @@ def init_db():
             pass
 
 
-    # Set user ID starting from 87422
-    cur.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')")
+    # Set user ID starting from 87422 (SQLite only; PostgreSQL uses pg_get_serial_sequence)
+    try:
+        cur.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'users', 87421 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')")
+    except Exception:
+        try:
+            cur.execute(
+                "SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM users), 0), 87421))"
+            )
+        except Exception:
+            pass
 
     cur.execute('''CREATE TABLE IF NOT EXISTS trades (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
