@@ -196,6 +196,8 @@
                 body: JSON.stringify({ amount: amount })
             });
             const result = await res.json();
+            if (window.applyBalanceState) window.applyBalanceState(result);
+            if (window.refreshBalances) await window.refreshBalances(true);
             if (result.success) {
                 alert('Escrow order placed successfully!');
                 document.getElementById('escrow-amount').value = '';
@@ -220,6 +222,8 @@
                 body: JSON.stringify({ amount: amount })
             });
             const result = await res.json();
+            if (window.applyBalanceState) window.applyBalanceState(result);
+            if (window.refreshBalances) await window.refreshBalances(true);
             if (result.success) {
                 alert(result.message);
                 document.getElementById('escrow-amount').value = '';

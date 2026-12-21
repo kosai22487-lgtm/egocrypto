@@ -1440,5 +1440,73 @@ function loadWithdrawLockStatus() {
 document.addEventListener('DOMContentLoaded', loadWithdrawLockStatus);
 </script>
 
+
+<script>
+(function() {
+  if (window.__egocryptoBalanceStoreInstalled) return;
+  window.__egocryptoBalanceStoreInstalled = true;
+
+  window.applyBalanceState = function(data) {
+    if (!data || typeof data !== 'object') return;
+    const rawMain = data.usdt_balance ?? data.new_balance ?? data.balance ?? data.wallet_balance;
+    const rawEscrow = data.escrow_balance ?? data.total_escrow_balance;
+
+    const mainVal = Number(rawMain);
+    if (!Number.isNaN(mainVal) && Number.isFinite(mainVal)) {
+      const fmt = `$${mainVal.toFixed(2)}`;
+      for (const id of ['balance-val', 'wallet-total-balance', 'modal-balance', 'wallet-balance']) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = fmt;
+      }
+      const tDisp = document.getElementById('balance-display');
+      if (tDisp) tDisp.textContent = `Balance: ${fmt}`;
+    }
+
+    const escrowVal = Number(rawEscrow);
+    if (!Number.isNaN(escrowVal) && Number.isFinite(escrowVal)) {
+      const eDisp = document.getElementById('escrow-balance-display');
+      if (eDisp) eDisp.textContent = `$${escrowVal.toFixed(2)}`;
+      const eRaw = document.getElementById('escrow-balance');
+      if (eRaw) eRaw.textContent = escrowVal.toFixed(2);
+    }
+  };
+
+  let balChannel = null;
+  if ('BroadcastChannel' in window) {
+    balChannel = new BroadcastChannel('egocrypto_balance');
+    balChannel.onmessage = (ev) => {
+      if (ev && ev.data && ev.data.type === 'balance_updated') {
+        window.applyBalanceState(ev.data.data);
+      }
+    };
+  }
+
+  window.refreshBalances = async function(broadcast = false) {
+    try {
+      const res = await fetch('/api/escrow/balance?_=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      window.applyBalanceState(data);
+      if (broadcast && balChannel) {
+        balChannel.postMessage({ type: 'balance_updated', data });
+      }
+      return data;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) window.refreshBalances(false);
+  });
+  window.addEventListener('focus', () => {
+    window.refreshBalances(false);
+  });
+  setInterval(() => {
+    if (!document.hidden) window.refreshBalances(false);
+  }, 8000);
+})();
+</script>
+
 </body>
 </html>

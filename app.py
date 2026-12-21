@@ -1366,8 +1366,19 @@ def api_trade():
     conn.commit()
     sync_balance(current_user.id)
     conn.commit()
+    u_now = db_execute(conn, 'SELECT usdt_balance, balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    return jsonify({'success': True, 'trade_id': trade_id, 'message': 'Order executed successfully!'})
+    bal_now = round(float((u_now['usdt_balance'] if u_now and u_now['usdt_balance'] is not None else (u_now['balance'] if u_now and u_now['balance'] is not None else 0.0))), 2)
+    esc_now = round(float((u_now['escrow_balance'] if u_now and u_now['escrow_balance'] is not None else 0.0)), 2)
+    return jsonify({
+        'success': True,
+        'trade_id': trade_id,
+        'message': 'Order executed successfully!',
+        'new_balance': bal_now,
+        'usdt_balance': bal_now,
+        'wallet_balance': bal_now,
+        'escrow_balance': esc_now,
+    })
 
 
 @app.route('/api/resolve-trade/<int:trade_id>', methods=['POST'])
@@ -1482,12 +1493,19 @@ def api_trade_resolve():
 @login_required
 def api_escrow_balance():
     conn = get_db()
-    user = db_execute(conn, 'SELECT usdt_balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
+    user = db_execute(conn, 'SELECT usdt_balance, balance, escrow_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
     conn.close()
-    return jsonify({
-        'wallet_balance': round(user['usdt_balance'] or 0.0, 2),
-        'escrow_balance': round(user['escrow_balance'] or 0.0, 2)
+    bal = round(float((user['usdt_balance'] if user and user['usdt_balance'] is not None else (user['balance'] if user and user['balance'] is not None else 0.0))), 2)
+    esc = round(float((user['escrow_balance'] if user and user['escrow_balance'] is not None else 0.0)), 2)
+    resp = jsonify({
+        'usdt_balance': bal,
+        'balance': bal,
+        'wallet_balance': bal,
+        'escrow_balance': esc,
+        'total_escrow_balance': esc,
     })
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 @app.route('/api/escrow/order', methods=['POST'])
