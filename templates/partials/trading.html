@@ -342,7 +342,11 @@ async function loadChartData() {
                     : 'text-xs font-semibold px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-400';
             }
             updatePriceDisplay();
-            return true;
+            if (window.seedLastCandleBar && Array.isArray(candles) && candles.length > 0) {
+            const lastC = candles[candles.length - 1];
+            window.seedLastCandleBar([[lastC.time, lastC.open, lastC.high, lastC.low, lastC.close]]);
+        }
+        return true;
         }
         return false;
     }
@@ -357,8 +361,7 @@ async function loadChartData() {
             if (cached && Array.isArray(cached.ohlc) && cached.ohlc.length >= 10) {
                 renderCandlesList(cached.ohlc);
                 if (cached.current_price && !currentPrice) {
-                    currentPrice = Number(cached.current_price);
-                    updatePriceDisplay();
+                                        if (window.applyLivePriceTick) { window.applyLivePriceTick(Number(cached.current_price)); } else { currentPrice = Number(cached.current_price); updatePriceDisplay(); }
                 }
                 return;
             }
@@ -632,3 +635,64 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 {% endblock %}
+
+
+<script>
+(function() {
+  if (window.__egocryptoLiveTickInstalled) return;
+  window.__egocryptoLiveTickInstalled = true;
+
+  let lastBar = null;
+  let pendingPrice = null;
+  let rafId = null;
+
+  window.seedLastCandleBar = function(ohlc) {
+    if (!Array.isArray(ohlc) || ohlc.length === 0) return;
+    const last = ohlc[ohlc.length - 1];
+    if (!Array.isArray(last) || last.length < 5) return;
+    lastBar = {
+      time: Number(last[0]),
+      open: Number(last[1]),
+      high: Number(last[2]),
+      low: Number(last[3]),
+      close: Number(last[4]),
+    };
+  };
+
+  function flushTick() {
+    rafId = null;
+    if (pendingPrice === null || !Number.isFinite(pendingPrice)) return;
+    const px = pendingPrice;
+    pendingPrice = null;
+
+    if (typeof currentPrice !== 'undefined') {
+      currentPrice = px;
+    }
+    if (typeof updatePriceDisplay === 'function') {
+      updatePriceDisplay();
+    }
+
+    if (lastBar && typeof candleSeries !== 'undefined' && candleSeries && typeof candleSeries.update === 'function') {
+      lastBar = {
+        time: lastBar.time,
+        open: lastBar.open,
+        high: Math.max(lastBar.high, px),
+        low: Math.min(lastBar.low, px),
+        close: px,
+      };
+      try {
+        candleSeries.update(lastBar);
+      } catch (_) {}
+    }
+  }
+
+  window.applyLivePriceTick = function(price) {
+    const px = Number(price);
+    if (!Number.isFinite(px) || px <= 0) return;
+    pendingPrice = px;
+    if (!rafId) {
+      rafId = requestAnimationFrame(flushTick);
+    }
+  };
+})();
+</script>
