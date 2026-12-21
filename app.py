@@ -1868,6 +1868,8 @@ def api_positions_history():
 
 @app.before_request
 def before_request():
+    if request.path in ('/ping', '/health') or request.path.startswith('/static/'):
+        return None
     # Update last_online on user activity (every request)
     if current_user.is_authenticated:
         conn = get_db()
