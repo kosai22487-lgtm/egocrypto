@@ -14,3 +14,11 @@ app_rest*
 data/
 instance/
 *.htm
+
+# Local DB snapshots & secrets
+*.sql
+*.sql.gz
+*.bak
+*.db
+.env
+.env.*
