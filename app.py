@@ -2920,6 +2920,11 @@ def api_admin_lease_timer():
         conn.close()
 
 
+
+@app.route("/ping")
+def ping():
+    return "ok", 200
+
 if __name__ == '__main__':
     init_db()
     from waitress import serve
