@@ -352,8 +352,19 @@ async function loadChartData() {
         const nowSec = Math.floor(Date.now() / 1000);
         let p = base * 0.992;
         const synth = [];
-        for (let i = 0; i < 48; i++) {
-            const t = nowSec - (47 - i) * 3600;
+        if (window.loadChartMemory) {
+            const cached = window.loadChartMemory(`${currentCoinId}:1h`);
+            if (cached && Array.isArray(cached.ohlc) && cached.ohlc.length >= 10) {
+                renderCandlesList(cached.ohlc);
+                if (cached.current_price && !currentPrice) {
+                    currentPrice = Number(cached.current_price);
+                    updatePriceDisplay();
+                }
+                return;
+            }
+        }
+        for (let i = 0; i < 180; i++) {
+            const t = nowSec - (179 - i) * 3600;
             const o = p;
             const c = Math.max(0.000001, o * (1 + (((i * 17) % 11) - 5) * 0.0012));
             const h = Math.max(o, c) * 1.003;
@@ -374,8 +385,10 @@ async function loadChartData() {
         if (timer) clearTimeout(timer);
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const result = await resp.json();
+        if (result && Array.isArray(result.ohlc) && result.ohlc.length > 0 && window.saveChartMemory) {
+            window.saveChartMemory(`${currentCoinId}:1h`, { ohlc: result.ohlc, current_price: result.current_price });
+        }
         if (window.applyBalanceState) window.applyBalanceState(result);
-        if (window.refreshBalances) await window.refreshBalances(true);
         if (!result.success || !renderCandlesList(result.ohlc)) {
             fallbackInstantChart();
         }

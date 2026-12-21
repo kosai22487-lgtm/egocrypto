@@ -1308,14 +1308,18 @@ def trading_data(coin_id):
                     ])
             if len(ohlc) > 2:
                 current_price = ohlc[-1][4]
-                return jsonify({'success': True, 'ohlc': ohlc[-48:], 'current_price': current_price, 'fallback': 'none'})
+                resp = jsonify({'success': True, 'ohlc': ohlc[-200:], 'current_price': current_price, 'fallback': 'none'})
+                resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+                return resp
             else:
                 raise Exception('Not enough data')
         else:
             raise Exception('Yahoo Finance error')
     except Exception as e:
         print("Yahoo Finance error:", str(e))
-        return jsonify({'success': True, 'ohlc': [], 'current_price': 0, 'fallback': 'dogecoin'})
+        resp = jsonify({'success': True, 'ohlc': [], 'current_price': 0, 'fallback': 'cache_or_synth', 'stale': True})
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        return resp
 
 @app.route('/api/trade', methods=['POST'])
 @login_required
