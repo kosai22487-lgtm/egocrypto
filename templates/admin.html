@@ -1489,7 +1489,7 @@ function removeUnreadIndicator(userId) {
         if (bar) return bar;
         bar = document.createElement('div');
         bar.id = 'admin-alert-banner';
-        bar.style.cssText = 'display:none;position:fixed;top:14px;right:14px;z-index:99999;background:#0f172a;color:#f8fafc;border:1px solid #10b981;padding:10px 14px;border-radius:10px;gap:10px;align-items:center;box-shadow:0 10px 25px rgba(0,0,0,.35);font-size:13px;max-width:92vw;';
+        bar.style.cssText = 'display:none;position:fixed;top:12px;left:50%;right:auto;transform:translateX(-50%);z-index:99999;background:#0f172a;color:#f8fafc;border:1px solid #10b981;padding:10px 14px;border-radius:12px;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 12px 28px rgba(0,0,0,.45);font-size:13px;width:min(92vw,520px);';
         bar.innerHTML = '<span id="admin-alert-text" style="font-weight:600;"></span><button type="button" id="admin-alert-open" style="padding:4px 9px;border-radius:6px;border:none;background:#10b981;color:#06281e;font-weight:700;cursor:pointer;">View</button>';
         document.body.appendChild(bar);
 
