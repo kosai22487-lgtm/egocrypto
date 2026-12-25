@@ -676,17 +676,17 @@ def admin_dashboard():
                 cur = conn.cursor()
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 if action == 'deposit':
-                    cur.execute('UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amt, amt, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    db_execute(conn, 'UPDATE users SET balance = balance + %s, usdt_balance = usdt_balance + %s WHERE id=%s', (amt, amt, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                                 (user_id, 'deposit', amt, f'Deposit of ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
-                                (user_id, 'USDT', amt, amt))
+                    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance',
+                                (user_id, 'USDT', amt))
                 elif action == 'withdraw':
-                    cur.execute('UPDATE users SET balance = MAX(0, balance - ?), usdt_balance = MAX(0, usdt_balance - ?) WHERE id=?', (amt, amt, user_id))
-                    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                    db_execute(conn, 'UPDATE users SET balance = GREATEST(0, balance - %s), usdt_balance = GREATEST(0, usdt_balance - %s) WHERE id=%s', (amt, amt, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                                 (user_id, 'withdrawal', -amt, f'Withdrawal ${amt:.2f}', now_str))
-                    cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance - ?',
-                                (user_id, 'USDT', -amt, amt))
+                    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = GREATEST(0, wallet_balances.balance - EXCLUDED.balance)',
+                                (user_id, 'USDT', amt))
                 conn.commit()
             except ValueError:
                 pass
@@ -697,20 +697,20 @@ def admin_dashboard():
                 if amt <= 0:
                     raise ValueError("Amount must be positive")
                 now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=? AND coin='USDT'", (user_id,)).fetchone()
+                wallet = db_execute(conn, "SELECT balance FROM wallet_balances WHERE user_id=%s AND coin='USDT'", (user_id,)).fetchone()
                 if wallet is not None and wallet['balance'] is not None:
                     current_bal = float(wallet['balance'])
                 else:
-                    u_row = db_execute(conn, "SELECT usdt_balance, balance FROM users WHERE id=?", (user_id,)).fetchone()
+                    u_row = db_execute(conn, "SELECT usdt_balance, balance FROM users WHERE id=%s", (user_id,)).fetchone()
                     current_bal = float((u_row['usdt_balance'] if u_row and u_row['usdt_balance'] is not None else (u_row['balance'] if u_row and u_row['balance'] is not None else 0)))
                 if action == 'add_balance':
                     new_bal = round(current_bal + amt, 2)
                     if wallet is not None:
-                        db_execute(conn, "UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                        db_execute(conn, "UPDATE wallet_balances SET balance=%s WHERE user_id=%s AND coin='USDT'", (new_bal, user_id))
                     else:
-                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?)", (user_id, new_bal))
-                    db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, 'USDT', %s)", (user_id, new_bal))
+                    db_execute(conn, 'UPDATE users SET usdt_balance=%s, balance=%s WHERE id=%s', (new_bal, new_bal, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                                (user_id, 'deposit', amt, 'Deposit', now_str))
                 elif action == 'take_balance':
                     if current_bal < amt:
@@ -718,11 +718,11 @@ def admin_dashboard():
                         return redirect(url_for('admin_dashboard'))
                     new_bal = round(current_bal - amt, 2)
                     if wallet is not None:
-                        db_execute(conn, "UPDATE wallet_balances SET balance=? WHERE user_id=? AND coin='USDT'", (new_bal, user_id))
+                        db_execute(conn, "UPDATE wallet_balances SET balance=%s WHERE user_id=%s AND coin='USDT'", (new_bal, user_id))
                     else:
-                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, 'USDT', ?)", (user_id, new_bal))
-                    db_execute(conn, 'UPDATE users SET usdt_balance=?, balance=? WHERE id=?', (new_bal, new_bal, user_id))
-                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+                        db_execute(conn, "INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, 'USDT', %s)", (user_id, new_bal))
+                    db_execute(conn, 'UPDATE users SET usdt_balance=%s, balance=%s WHERE id=%s', (new_bal, new_bal, user_id))
+                    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                                (user_id, 'withdrawal', -amt, 'Withdrawal', now_str))
                 conn.commit()
             except Exception as e:
@@ -730,25 +730,25 @@ def admin_dashboard():
                 print(f"Balance error: {e}")
         elif action == 'set_result':
             forced_res = request.form.get('forced_result', 'auto')
-            existing = db_execute(conn, 'SELECT id FROM admin_settings WHERE user_id=?', (user_id,)).fetchone()
+            existing = db_execute(conn, 'SELECT id FROM admin_settings WHERE user_id=%s', (user_id,)).fetchone()
             if existing:
-                db_execute(conn, 'UPDATE admin_settings SET forced_result=? WHERE user_id=?', (forced_res, user_id))
+                db_execute(conn, 'UPDATE admin_settings SET forced_result=%s WHERE user_id=%s', (forced_res, user_id))
             else:
-                db_execute(conn, 'INSERT INTO admin_settings (user_id, forced_result) VALUES (?, ?)', (user_id, forced_res))
+                db_execute(conn, 'INSERT INTO admin_settings (user_id, forced_result) VALUES (%s, %s)', (user_id, forced_res))
             conn.commit()
 
         elif action == 'reset_password':
             new_pass = request.form.get('new_password', '').strip()
             if len(new_pass) >= 6:
                 hashed = generate_password_hash(new_pass, method='scrypt')
-                db_execute(conn, 'UPDATE users SET password_hash = ? WHERE id=?', (hashed, user_id))
+                db_execute(conn, 'UPDATE users SET password_hash = %s WHERE id=%s', (hashed, user_id))
                 conn.commit()
 
         elif action == 'reset_passcode':
             new_passcode = request.form.get('new_passcode', '').strip()
             if new_passcode.isdigit() and 4 <= len(new_passcode) <= 6:
                 passcode_hash = generate_password_hash(new_passcode, method='scrypt')
-                db_execute(conn, 'UPDATE users SET passcode_hash=? WHERE id=?', (passcode_hash, user_id))
+                db_execute(conn, 'UPDATE users SET passcode_hash=%s WHERE id=%s', (passcode_hash, user_id))
                 conn.commit()
 
         elif action == 'freeze_account':
