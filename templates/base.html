@@ -55,5 +55,86 @@ function openCustomerService(event) {
 </script>
 
 <script src="/static/custom.js"></script>
+
+{% if current_user.is_authenticated %}
+<script>
+(function() {
+    if (window.location.pathname === '/chat') return;
+    var seenKey = 'userSeenAdminChatMsgId';
+    var audioCtx = null;
+
+    function unlockAudio() {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(function(){});
+    }
+    document.addEventListener('pointerdown', unlockAudio);
+    document.addEventListener('keydown', unlockAudio);
+
+    function playBeep() {
+        unlockAudio();
+        if (!audioCtx) return;
+        var now = audioCtx.currentTime;
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(987.77, now);
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.2);
+    }
+
+    function showBanner(text) {
+        var bar = document.getElementById('user-chat-alert-banner');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'user-chat-alert-banner';
+            bar.style.cssText = 'display:flex;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#0f172a;color:#f8fafc;border:1px solid #14b8a6;padding:10px 14px;border-radius:12px;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 12px 28px rgba(0,0,0,.45);font-size:13px;width:min(92vw,520px);';
+            bar.innerHTML = '<span id="user-chat-alert-text" style="font-weight:600;"></span><a href="/chat" style="padding:4px 10px;border-radius:6px;background:#14b8a6;color:#042f2e;font-weight:700;text-decoration:none;">Open</a>';
+            document.body.appendChild(bar);
+        }
+        var txt = document.getElementById('user-chat-alert-text');
+        if (txt) txt.textContent = text;
+        bar.style.display = 'flex';
+    }
+
+    function pollAdminChat() {
+        fetch('/api/chat/messages', { cache: 'no-store' })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(messages) {
+                if (!Array.isArray(messages)) return;
+                var maxAdminId = 0;
+                var latestAdminMsg = null;
+                messages.forEach(function(m) {
+                    if (m && m.is_admin) {
+                        var mid = Number(m.id || 0);
+                        if (mid >= maxAdminId) {
+                            maxAdminId = mid;
+                            latestAdminMsg = m;
+                        }
+                    }
+                });
+                var seenId = Number(localStorage.getItem(seenKey) || 0);
+                if (maxAdminId > 0 && seenId === 0) {
+                    localStorage.setItem(seenKey, String(maxAdminId));
+                } else if (maxAdminId > seenId && latestAdminMsg) {
+                    localStorage.setItem(seenKey, String(maxAdminId));
+                    showBanner('Admin: ' + (latestAdminMsg.message || 'New message'));
+                    playBeep();
+                }
+            })
+            .catch(function(){});
+    }
+
+    pollAdminChat();
+    setInterval(pollAdminChat, 4000);
+})();
+</script>
+{% endif %}
+
 </body>
 </html>
