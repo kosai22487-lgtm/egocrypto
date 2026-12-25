@@ -509,6 +509,7 @@ def register():
         flash('Password must be 8+ characters.', 'error')
         return redirect(url_for('login'))
 
+    conn = get_db()
     # Check if subadmin system is enabled
     subadmin_enabled = db_execute(conn, "SELECT value FROM settings WHERE key='subadmin_system_enabled'", ()).fetchone()
     subadmin_on = subadmin_enabled['value'] == '1' if subadmin_enabled else True
@@ -526,7 +527,7 @@ def register():
         return redirect(url_for('login'))
     assigned_admin_id = ref_exists['admin_id']
 
-    conn = get_db()
+
     
     # Find which sub admin owns this referral code
     ref_row = db_execute(conn, 'SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
