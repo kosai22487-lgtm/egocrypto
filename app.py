@@ -402,7 +402,7 @@ def ensure_wallet_balances(user_id):
     conn = get_db()
     cur = conn.cursor()
     for symbol, _ in SUPPORTED_COINS:
-        cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, 0.0) ON CONFLICT DO NOTHING', (user_id, symbol))
+        cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, 0.0) ON CONFLICT DO NOTHING', (user_id, symbol))
     conn.commit()
     conn.close()
 
@@ -546,7 +546,7 @@ def register():
     cur = conn.cursor()
     # Initialize wallet_balances for new user
     for coin_sym in ['BTC', 'ETH', 'USDT', 'BNB', 'SOL', 'ADA', 'XRP', 'DOGE', 'DOT', 'MATIC']:
-        cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, 0.0) ON CONFLICT DO NOTHING', (user_id, coin_sym))
+        cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, 0.0) ON CONFLICT DO NOTHING', (user_id, coin_sym))
     
     cur.execute('''INSERT INTO users (username, email, password_hash, balance, btc_balance, eth_balance, usdt_balance, status, ip_address, login_time, last_online, phone, country, register_date, created_at), assigned_admin_id
                    VALUES (?, ?, ?, 0.0, 0.0, 0.0, 0.0, 'Online', ?, ?, ?, ?, ?, ?, ?, ?)''', 
