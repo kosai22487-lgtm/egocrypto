@@ -315,7 +315,7 @@
             <div id="download" class="glass-card p-6 text-center space-y-4 shadow-xl">
                 <div class="w-12 h-12 rounded-2xl bg-blue-600/10 border border-blue-500/30 text-blue-500 flex items-center justify-center mx-auto text-xl"><i class="fa-solid fa-mobile-screen-button"></i></div>
                 <div class="space-y-1"><h3 class="text-lg font-bold text-white">Get the Egocrypto App</h3><p class="text-xs text-gray-400">Trade on the go. Download our mobile app for iOS and Android.</p></div>
-                <button type="button" onclick="downloadApp()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center space-x-2 transition shadow-lg cursor-pointer"><i class="fa-solid fa-download"></i><span>Download App</span></button>
+                <button type="button" onclick="openAppChoicePopup()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center space-x-2 transition shadow-lg cursor-pointer"><i class="fa-solid fa-download"></i><span>Download App</span></button>
             </div>
         </div>
 
@@ -1533,6 +1533,38 @@ document.addEventListener('DOMContentLoaded', loadWithdrawLockStatus);
     if (!document.hidden) window.refreshBalances(false);
   }, 8000);
 })();
+</script>
+
+
+<div id="appChoiceModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:9999; align-items:center; justify-content:center; padding:20px;">
+  <div style="background:#111827; border:1px solid #374151; border-radius:16px; max-width:380px; width:100%; padding:24px; color:#fff; text-align:center; position:relative;">
+    <button onclick="closeAppChoicePopup()" style="position:absolute; top:10px; right:14px; background:none; border:none; color:#9ca3af; font-size:22px; cursor:pointer;">&times;</button>
+    <h3 style="margin:0 0 8px; font-size:20px; font-weight:bold;">Choose Your Platform</h3>
+    <p style="margin:0 0 20px; font-size:13px; color:#9ca3af;">Select your device to install Egocrypto App</p>
+    <button onclick="downloadAndroid()" style="width:100%; padding:14px; margin-bottom:12px; background:linear-gradient(90deg,#10b981,#059669); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:15px; cursor:pointer;">Download for Android (APK)</button>
+    <button onclick="installIOS()" style="width:100%; padding:14px; background:linear-gradient(90deg,#3b82f6,#1d4ed8); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:15px; cursor:pointer;">Install for iOS (iPhone/iPad)</button>
+  </div>
+</div>
+<script>
+function openAppChoicePopup(){ document.getElementById("appChoiceModal").style.display="flex"; }
+function closeAppChoicePopup(){ document.getElementById("appChoiceModal").style.display="none"; }
+function downloadAndroid(){
+  closeAppChoicePopup();
+  const apkUrl = "https://github.com/kosai22487-lgtm/egocrypto-android/releases/download/V1.0/app-debug.apk";
+  const link = document.createElement("a");
+  link.href = apkUrl;
+  link.download = "Egocrypto.apk";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(function(){ alert("APK download started. After download completes, tap Install. If prompted, allow Install unknown apps."); }, 1500);
+}
+function installIOS(){
+  closeAppChoicePopup();
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  if(isIOS){ alert("To install on iPhone/iPad:\n\n1. Tap Share button at bottom of Safari\n2. Scroll down and tap Add to Home Screen\n3. Tap Add at top right\n\nThe Egocrypto icon will appear on your home screen."); }
+  else { alert("Please open this page on iPhone/iPad using Safari browser."); }
+}
 </script>
 
 </body>
