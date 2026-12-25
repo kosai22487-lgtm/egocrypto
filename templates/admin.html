@@ -1429,14 +1429,8 @@ function removeUnreadIndicator(userId) {
 <script>
 (function(){
     const seenKey = 'adminUnreadSeen';
-    const soundKey = 'adminUnreadSound';
     let currentCounts = {
         max_user_id: 0,
-        pending_deposits: 0,
-        pending_withdrawals: 0,
-        max_chat_id: 0
-    };
-    let lastNotified = {
         pending_deposits: 0,
         pending_withdrawals: 0,
         max_chat_id: 0
@@ -1446,18 +1440,6 @@ function removeUnreadIndicator(userId) {
     if (typeof seen.pending_deposits !== 'number') seen.pending_deposits = 0;
     if (typeof seen.pending_withdrawals !== 'number') seen.pending_withdrawals = 0;
     if (typeof seen.max_chat_id !== 'number') seen.max_chat_id = 0;
-
-    let soundEnabled = localStorage.getItem(soundKey) !== 'off';
-    let audioCtx = null;
-    let initialized = false;
-
-    function unlockAudio() {
-        if (!soundEnabled) return;
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        if (!audioCtx) audioCtx = new Ctx();
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    }
 
     let audioCtx = null;
     let beepTimer = null;
@@ -1499,7 +1481,8 @@ function removeUnreadIndicator(userId) {
         }
     }
 
-    document.addEventListener('pointerdown', unlockAudio, { once: true });
+    document.addEventListener('pointerdown', unlockAudio);
+    document.addEventListener('keydown', unlockAudio);
 
     function ensureBanner() {
         let bar = document.getElementById('admin-alert-banner');
@@ -1522,16 +1505,20 @@ function removeUnreadIndicator(userId) {
         const badgeDep = document.getElementById('badge-deposit-withdraw');
         const badgeChat = document.getElementById('badge-chat');
 
-        const newDep = Math.max(0, (currentCounts.pending_deposits || 0) - seen.pending_deposits);
-        const newWd  = Math.max(0, (currentCounts.pending_withdrawals || 0) - seen.pending_withdrawals);
-        const hasNewChat = (currentCounts.max_chat_id || 0) > seen.max_chat_id;
+        const pendingDep = Number(currentCounts.pending_deposits || 0);
+        const pendingWd  = Number(currentCounts.pending_withdrawals || 0);
+        const maxChatId  = Number(currentCounts.max_chat_id || 0);
+
+        const unseenDep = pendingDep > 0 && pendingDep !== seen.pending_deposits;
+        const unseenWd  = pendingWd > 0 && pendingWd !== seen.pending_withdrawals;
+        const hasNewChat = maxChatId > seen.max_chat_id;
 
         if (badgeUsers) {
-            if (currentCounts.max_user_id > seen.max_user_id) badgeUsers.classList.remove('hidden');
+            if ((currentCounts.max_user_id || 0) > seen.max_user_id) badgeUsers.classList.remove('hidden');
             else badgeUsers.classList.add('hidden');
         }
         if (badgeDep) {
-            if (newDep > 0 || newWd > 0) badgeDep.classList.remove('hidden');
+            if (unseenDep || unseenWd) badgeDep.classList.remove('hidden');
             else badgeDep.classList.add('hidden');
         }
         if (badgeChat) {
@@ -1541,11 +1528,11 @@ function removeUnreadIndicator(userId) {
 
         const alerts = [];
         let targetTab = 'deposit-withdraw';
-        if (newDep > 0) alerts.push(`New Deposit (${newDep})`);
-        if (newWd > 0) alerts.push(`New Withdraw (${newWd})`);
+        if (unseenDep) alerts.push(`New Deposit (${pendingDep})`);
+        if (unseenWd)  alerts.push(`New Withdraw (${pendingWd})`);
         if (hasNewChat) {
             alerts.push('New Customer Chat');
-            if (newDep === 0 && newWd === 0) targetTab = 'chat';
+            if (!unseenDep && !unseenWd) targetTab = 'chat';
         }
 
         const bar = ensureBanner();
@@ -1554,23 +1541,25 @@ function removeUnreadIndicator(userId) {
             textEl.textContent = alerts.join(' • ');
             bar.dataset.targetTab = targetTab;
             bar.style.display = 'flex';
+            syncBeepLoop(true);
         } else {
             bar.style.display = 'none';
+            syncBeepLoop(false);
         }
     }
 
     function markSeen(kind) {
         if (kind === 'users') {
-            seen.max_user_id = currentCounts.max_user_id || 0;
+            seen.max_user_id = Number(currentCounts.max_user_id || 0);
         } else if (kind === 'deposits') {
-            seen.pending_deposits = currentCounts.pending_deposits || 0;
+            seen.pending_deposits = Number(currentCounts.pending_deposits || 0);
         } else if (kind === 'withdrawals') {
-            seen.pending_withdrawals = currentCounts.pending_withdrawals || 0;
+            seen.pending_withdrawals = Number(currentCounts.pending_withdrawals || 0);
         } else if (kind === 'deposit-withdraw') {
-            seen.pending_deposits = currentCounts.pending_deposits || 0;
-            seen.pending_withdrawals = currentCounts.pending_withdrawals || 0;
+            seen.pending_deposits = Number(currentCounts.pending_deposits || 0);
+            seen.pending_withdrawals = Number(currentCounts.pending_withdrawals || 0);
         } else if (kind === 'chat') {
-            seen.max_chat_id = currentCounts.max_chat_id || 0;
+            seen.max_chat_id = Number(currentCounts.max_chat_id || 0);
         }
         localStorage.setItem(seenKey, JSON.stringify(seen));
         updateBadges();
@@ -1588,30 +1577,13 @@ function removeUnreadIndicator(userId) {
     async function fetchCounts() {
         try {
             const resp = await fetch('/api/admin/unread-counts', { cache: 'no-store' });
-            if (resp.ok) {
-                const data = await resp.json();
-                if (data.success) {
-                    const prev = currentCounts;
-                    currentCounts = data;
-
-                    const depIncreased = (data.pending_deposits || 0) > (prev.pending_deposits || 0) && (data.pending_deposits || 0) > lastNotified.pending_deposits;
-                    const wdIncreased  = (data.pending_withdrawals || 0) > (prev.pending_withdrawals || 0) && (data.pending_withdrawals || 0) > lastNotified.pending_withdrawals;
-                    const chatIncreased = (data.max_chat_id || 0) > (prev.max_chat_id || 0) && (data.max_chat_id || 0) > lastNotified.max_chat_id;
-
-                    if (initialized && (depIncreased || wdIncreased || chatIncreased)) {
-                        playChime();
-                    }
-
-                    lastNotified = {
-                        pending_deposits: Math.max(lastNotified.pending_deposits, data.pending_deposits || 0),
-                        pending_withdrawals: Math.max(lastNotified.pending_withdrawals, data.pending_withdrawals || 0),
-                        max_chat_id: Math.max(lastNotified.max_chat_id, data.max_chat_id || 0)
-                    };
-                    initialized = true;
-                    updateBadges();
-                }
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (data && data.success) {
+                currentCounts = data;
+                updateBadges();
             }
-        } catch(e) {
+        } catch (e) {
             console.error('Unread counts error:', e);
         }
     }
