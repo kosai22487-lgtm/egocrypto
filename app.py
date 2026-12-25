@@ -846,6 +846,7 @@ def admin_dashboard():
                    u.escrow_balance as total_escrow_balance,
                    COALESCE((SELECT forced_result FROM admin_settings WHERE user_id = u.id), 'auto') as forced_result
             FROM users u
+            ORDER BY u.id ASC
         ''').fetchall()
     else:
         # Sub-admin sees only their assigned customers
@@ -856,7 +857,8 @@ def admin_dashboard():
                    u.escrow_balance as total_escrow_balance,
                    COALESCE((SELECT forced_result FROM admin_settings WHERE user_id = u.id), 'auto') as forced_result
             FROM users u
-            WHERE u.assigned_admin_id = ?
+            WHERE u.assigned_admin_id = %s
+            ORDER BY u.id ASC
         ''', (admin_id,)).fetchall()
 
     # KYC pending users
