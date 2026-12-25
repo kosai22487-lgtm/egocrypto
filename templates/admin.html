@@ -1473,7 +1473,7 @@ function removeUnreadIndicator(userId) {
         if (hasUnread) {
             if (!beepTimer) {
                 playTripleBeep();
-                beepTimer = setInterval(playTripleBeep, 4000);
+                beepTimer = setInterval(playTripleBeep, 2000);
             }
         } else if (beepTimer) {
             clearInterval(beepTimer);
