@@ -121,6 +121,28 @@
 </style>
 <link rel="manifest" href="/static/manifest.json">
 <link rel="stylesheet" href="/static/custom.css">
+
+<style id="ios-safe-fix">
+  body {
+    overflow-x: hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .fixed.bottom-0, nav.fixed, footer.fixed {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  @supports (-webkit-touch-callout: none) {
+    input, button, select, textarea {
+      font-size: 16px;
+    }
+  }
+</style>
+
+
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Egocrypto">
+    <meta name="theme-color" content="#0f172a">
+
 </head>
 <body class="antialiased pb-36">
 
