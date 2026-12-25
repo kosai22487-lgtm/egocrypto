@@ -908,8 +908,8 @@ def admin_approve_deposit(req_id):
         conn.close()
         return redirect(url_for('admin_dashboard'))
     user_id = req['user_id']
-    amount = req['amount']
-    coin = req['coin']
+    amount = float(req['amount'] or 0)
+    coin = 'USDT'
     db_execute(conn, 'UPDATE users SET balance = balance + %s, usdt_balance = usdt_balance + %s WHERE id=%s', (amount, amount, user_id))
     db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance',
                  (user_id, coin, amount))
@@ -919,6 +919,7 @@ def admin_approve_deposit(req_id):
                  (user_id, 'deposit', amount, f'Deposit approved: {amount} {coin}', now))
     conn.commit()
     conn.close()
+    sync_balance(user_id)
     return redirect(url_for('admin_dashboard'))
 
 
@@ -927,7 +928,7 @@ def admin_reject_deposit(req_id):
     if not session.get('is_admin_logged'):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
-    db_execute(conn, 'UPDATE deposit_requests SET status = ? WHERE id=?', ('rejected', req_id))
+    db_execute(conn, 'UPDATE deposit_requests SET status = %s WHERE id=%s', ('rejected', req_id))
     conn.commit()
     conn.close()
     return redirect(url_for('admin_dashboard'))
@@ -940,7 +941,7 @@ def admin_approve_withdraw(req_id):
     conn = get_db()
     admin_id = session.get('admin_user_id')
     admin_role = session.get('admin_role', 'admin')
-    req = db_execute(conn, 'SELECT * FROM withdraw_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
+    req = db_execute(conn, 'SELECT * FROM withdraw_requests WHERE id=%s AND status=%s', (req_id, 'pending')).fetchone()
     if not req:
         conn.close()
         return redirect(url_for('admin_dashboard'))
@@ -948,18 +949,16 @@ def admin_approve_withdraw(req_id):
         conn.close()
         return redirect(url_for('admin_dashboard'))
     user_id = req['user_id']
-    amount = req['amount']
+    amount = float(req['amount'] or 0)
     address = req['address']
-    coin = req['coin']
-    # Balance already deducted on request submission
-    pass
-    db_execute(conn, 'UPDATE withdraw_requests SET status = ? WHERE id=?', ('approved', req_id))
-    sync_balance(req['user_id'])
+    coin = 'USDT'
+    db_execute(conn, 'UPDATE withdraw_requests SET status = %s WHERE id=%s', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                  (user_id, 'withdrawal', -amount, f'Withdrawal approved: {amount} {coin}', now))
     conn.commit()
     conn.close()
+    sync_balance(user_id)
     return redirect(url_for('admin_dashboard'))
 
 
@@ -969,14 +968,18 @@ def admin_reject_withdraw(req_id):
         return redirect(url_for('admin_login_page'))
     conn = get_db()
     # Refund balance since it was deducted on submission
-    req = db_execute(conn, 'SELECT user_id, amount FROM withdraw_requests WHERE id=?', (req_id,)).fetchone()
+    req = db_execute(conn, 'SELECT user_id, amount FROM withdraw_requests WHERE id=%s', (req_id,)).fetchone()
+    refund_uid = None
     if req:
-        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ?, balance = balance + ? WHERE id=?', (req['amount'], req['amount'], req['user_id']))
-        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (req['amount'], req['user_id'], req['coin']))
-    db_execute(conn, 'UPDATE withdraw_requests SET status = ? WHERE id=?', ('rejected', req_id))
-    sync_balance(req['user_id'])
+        refund_uid = req['user_id']
+        amt = float(req['amount'] or 0)
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + %s, balance = balance + %s WHERE id=%s', (amt, amt, refund_uid))
+        db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance', (refund_uid, 'USDT', amt))
+    db_execute(conn, 'UPDATE withdraw_requests SET status = %s WHERE id=%s', ('rejected', req_id))
     conn.commit()
     conn.close()
+    if refund_uid is not None:
+        sync_balance(refund_uid)
     return redirect(url_for('admin_dashboard'))
 
 
@@ -1048,21 +1051,22 @@ def api_convert():
     if from_price <= 0 or to_price <= 0:
         return jsonify({'success': False, 'message': 'Invalid prices.'})
     conn = get_db()
-    from_row = db_execute(conn, 'SELECT balance FROM wallet_balances WHERE user_id=? AND coin=?', (current_user.id, from_coin)).fetchone()
-    from_balance = from_row['balance'] if from_row else 0.0
+    from_row = db_execute(conn, 'SELECT balance FROM wallet_balances WHERE user_id=%s AND coin=%s', (current_user.id, from_coin)).fetchone()
+    from_balance = float(from_row['balance']) if from_row and from_row['balance'] is not None else 0.0
     if from_balance < amount:
         conn.close()
         return jsonify({'success': False, 'message': f'Insufficient {from_coin} balance.'})
     converted_amount = (amount * from_price) / to_price
-    db_execute(conn, 'UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, from_coin))
-    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
-                 (current_user.id, to_coin, converted_amount, converted_amount))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = GREATEST(0, balance - %s) WHERE user_id=%s AND coin=%s', (amount, current_user.id, from_coin))
+    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance',
+                 (current_user.id, to_coin, converted_amount))
     if from_coin == 'USDT':
-        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
+        db_execute(conn, 'UPDATE users SET usdt_balance = GREATEST(0, usdt_balance - %s), balance = GREATEST(0, balance - %s) WHERE id=%s', (amount, amount, current_user.id))
     if to_coin == 'USDT':
-        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (converted_amount, current_user.id))
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + %s, balance = balance + %s WHERE id=%s', (converted_amount, converted_amount, current_user.id))
     conn.commit()
     conn.close()
+    sync_balance(current_user.id)
     return jsonify({'success': True, 'message': f'Converted {amount} {from_coin} to {converted_amount:.6f} {to_coin}'})
 
 
@@ -1077,15 +1081,14 @@ def api_withdraw():
     if amount <= 0 or not data.get('address'):
         return jsonify({'success': False, 'message': 'Invalid data.'})
     conn = get_db()
-    cur = conn.cursor()
-    user = cur.execute('SELECT usdt_balance FROM users WHERE id=?', (current_user.id,)).fetchone()
-    if not user or user['usdt_balance'] < amount:
+    user = db_execute(conn, 'SELECT usdt_balance FROM users WHERE id=%s', (current_user.id,)).fetchone()
+    if not user or float(user['usdt_balance'] or 0) < amount:
         conn.close()
         return jsonify({'success': False, 'message': 'Insufficient balance.'})
-    cur.execute('UPDATE users SET usdt_balance = usdt_balance - ? WHERE id=?', (amount, current_user.id))
-    cur.execute('UPDATE wallet_balances SET balance = balance - ? WHERE user_id=? AND coin=?', (amount, current_user.id, 'USDT'))
+    db_execute(conn, 'UPDATE users SET usdt_balance = GREATEST(0, usdt_balance - %s), balance = GREATEST(0, balance - %s) WHERE id=%s', (amount, amount, current_user.id))
+    db_execute(conn, 'UPDATE wallet_balances SET balance = GREATEST(0, balance - %s) WHERE user_id=%s AND coin=%s', (amount, current_user.id, 'USDT'))
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cur.execute('INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                  (current_user.id, 'withdrawal', -amount, f'Withdrawal of ${amount:.2f}', now_str))
     conn.commit()
     conn.close()
@@ -1119,13 +1122,13 @@ def api_deposit_request():
 def api_withdraw_request():
     # Check 24-hour withdrawal lock
     conn_check = get_db()
-    user_lock = conn_check.execute("SELECT value FROM settings WHERE key='withdraw_lock_' || ?", (str(current_user.id),)).fetchone()
+    user_lock = db_execute(conn_check, "SELECT value FROM settings WHERE key='withdraw_lock_' || %s", (str(current_user.id),)).fetchone()
     conn_check.close()
     
     if user_lock is not None and user_lock['value'] == 'on':
         # Lock is ON - check if 24 hours passed since last withdrawal
         conn_check2 = get_db()
-        last_withdraw = conn_check2.execute("SELECT created_at FROM withdraw_requests WHERE user_id=? ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
+        last_withdraw = db_execute(conn_check2, "SELECT created_at FROM withdraw_requests WHERE user_id=%s ORDER BY id DESC LIMIT 1", (current_user.id,)).fetchone()
         conn_check2.close()
         
         if last_withdraw:
@@ -1429,8 +1432,8 @@ def api_resolve_trade_by_id(trade_id):
     conn = get_db()
     cur = conn.cursor()
     # Atomically claim trade to prevent double resolution
-    db_execute(conn, "UPDATE trades SET status='processing' WHERE id=? AND user_id=? AND status='pending'", (trade_id, current_user.id))
-    if cur.rowcount == 0:
+    exec_cur = db_execute(conn, "UPDATE trades SET status='processing' WHERE id=%s AND user_id=%s AND status='pending'", (trade_id, current_user.id))
+    if exec_cur.rowcount == 0:
         conn.commit()
         conn.close()
         return jsonify({'success': False, 'message': 'Trade already resolved or invalid.'}), 400
@@ -1453,8 +1456,8 @@ def api_resolve_trade_by_id(trade_id):
 
     if is_win:
         total_payout = round(invested_usdt + profit_amount, 2)
-        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + ? WHERE id=?', (total_payout, current_user.id))
-        db_execute(conn, 'UPDATE wallet_balances SET balance = balance + ? WHERE user_id=? AND coin=?', (total_payout, current_user.id, 'USDT'))
+        db_execute(conn, 'UPDATE users SET usdt_balance = usdt_balance + %s, balance = balance + %s WHERE id=%s', (total_payout, total_payout, current_user.id))
+        db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance', (current_user.id, 'USDT', total_payout))
         db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
                     (current_user.id, 'trade_profit', profit_amount, f'Trade win +${profit_amount:.2f}', now_str))
     else:
