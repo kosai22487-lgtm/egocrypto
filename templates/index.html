@@ -1541,8 +1541,18 @@ document.addEventListener('DOMContentLoaded', loadWithdrawLockStatus);
     <button onclick="closeAppChoicePopup()" style="position:absolute; top:10px; right:14px; background:none; border:none; color:#9ca3af; font-size:22px; cursor:pointer;">&times;</button>
     <h3 style="margin:0 0 8px; font-size:20px; font-weight:bold;">Choose Your Platform</h3>
     <p style="margin:0 0 20px; font-size:13px; color:#9ca3af;">Select your device to install Egocrypto App</p>
-    <button onclick="downloadAndroid()" style="width:100%; padding:14px; margin-bottom:12px; background:linear-gradient(90deg,#10b981,#059669); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:15px; cursor:pointer;">Download for Android (APK)</button>
-    <button onclick="installIOS()" style="width:100%; padding:14px; background:linear-gradient(90deg,#3b82f6,#1d4ed8); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:15px; cursor:pointer;">Install for iOS (iPhone/iPad)</button>
+    <div style="display:flex; gap:12px;">
+      <button onclick="downloadAndroid()" style="flex:1; padding:14px 10px; background:linear-gradient(90deg,#10b981,#059669); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:14px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
+        <span style="font-size:22px;">🤖</span>
+        <span>Android</span>
+        <span style="font-size:11px; font-weight:normal; opacity:0.85;">APK Download</span>
+      </button>
+      <button onclick="installIOS()" style="flex:1; padding:14px 10px; background:linear-gradient(90deg,#3b82f6,#1d4ed8); color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:14px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
+        <span style="font-size:22px;">🍎</span>
+        <span>iOS</span>
+        <span style="font-size:11px; font-weight:normal; opacity:0.85;">iPhone / iPad</span>
+      </button>
+    </div>
   </div>
 </div>
 <script>
