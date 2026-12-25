@@ -551,10 +551,17 @@ def register():
             flash(f'Registration failed: {err_msg}', 'error')
         return redirect(url_for('login'))
     conn.close()
-    ensure_wallet_balances(user_id)
-    login_user(User(user_row))
+    try:
+        ensure_wallet_balances(user_id)
+    except Exception:
+        pass
+    if user_row:
+        login_user(User(user_row), remember=True)
     flash('Account created and logged in successfully!', 'success')
-    return redirect(url_for('index'))
+    try:
+        return redirect(url_for('index'))
+    except Exception:
+        return redirect('/')
 
 @app.route('/logout')
 @login_required
