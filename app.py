@@ -520,7 +520,9 @@ def register():
 
     # Validate referral code exists
     conn_check = get_db()
-    ref_exists = conn_check.execute('SELECT admin_id FROM referral_codes WHERE code=? AND active=1', (referral_code,)).fetchone()
+    with conn_check.cursor() as _cur:
+        _cur.execute('SELECT admin_id FROM referral_codes WHERE code=%s AND active=1', (referral_code,))
+        ref_exists = _cur.fetchone()
     conn_check.close()
     if not ref_exists:
         flash('Invalid referral code.', 'error')
