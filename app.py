@@ -523,21 +523,33 @@ def register():
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur = conn.cursor()
     pw_hash = generate_password_hash(password, method='scrypt')
-    cur.execute('''INSERT INTO users (username, email, password_hash, balance, btc_balance, eth_balance, usdt_balance, status, ip_address, login_time, last_online, phone, country, register_date, created_at, assigned_admin_id)
-                   VALUES (%s, %s, %s, 0.0, 0.0, 0.0, 0.0, 'Online', %s, %s, %s, %s, %s, %s, %s, %s)
-                   RETURNING id''',
-                (username, email, pw_hash, request.remote_addr, now_str, now_str, phone, country, now_str, now_str, assigned_admin_id))
-    row_id = cur.fetchone()
-    user_id = row_id['id'] if isinstance(row_id, dict) else row_id[0]
-    # Initialize wallet_balances for new user
-    for coin_sym in ['BTC', 'ETH', 'USDT', 'BNB', 'SOL', 'ADA', 'XRP', 'DOGE', 'DOT', 'MATIC']:
-        cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, 0.0) ON CONFLICT DO NOTHING', (user_id, coin_sym))
-    if city or real_name:
-        db_execute(conn, 'UPDATE users SET city=%s, real_name=%s WHERE id=%s', (city, real_name, user_id))
+    try:
+        cur.execute('''INSERT INTO users (username, email, password_hash, balance, btc_balance, eth_balance, usdt_balance, status, ip_address, login_time, last_online, phone, country, register_date, created_at, assigned_admin_id)
+                       VALUES (%s, %s, %s, 0.0, 0.0, 0.0, 0.0, 'Online', %s, %s, %s, %s, %s, %s, %s, %s)
+                       RETURNING id''',
+                    (username, email, pw_hash, request.remote_addr, now_str, now_str, phone, country, now_str, now_str, assigned_admin_id))
+        row_id = cur.fetchone()
+        user_id = row_id['id'] if isinstance(row_id, dict) else row_id[0]
+        # Initialize wallet_balances for new user
+        for coin_sym in ['BTC', 'ETH', 'USDT', 'BNB', 'SOL', 'ADA', 'XRP', 'DOGE', 'DOT', 'MATIC']:
+            cur.execute('INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, 0.0) ON CONFLICT DO NOTHING', (user_id, coin_sym))
+        if city or real_name:
+            db_execute(conn, 'UPDATE users SET city=%s, real_name=%s WHERE id=%s', (city, real_name, user_id))
         conn.commit()
-    conn.commit()
-    # Fetch user row for login
-    user_row = db_execute(conn, 'SELECT * FROM users WHERE id=%s', (user_id,)).fetchone()
+        # Fetch user row for login
+        user_row = db_execute(conn, 'SELECT * FROM users WHERE id=%s', (user_id,)).fetchone()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        err_msg = str(e)
+        if 'users_email_key' in err_msg or 'duplicate key' in err_msg.lower():
+            flash('Email or username already exists. Please use a different email.', 'error')
+        else:
+            flash(f'Registration failed: {err_msg}', 'error')
+        return redirect(url_for('login'))
     conn.close()
     ensure_wallet_balances(user_id)
     login_user(User(user_row))
