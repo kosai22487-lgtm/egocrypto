@@ -2231,6 +2231,7 @@ def api_chat_messages():
     messages = []
     for r in rows:
         messages.append({
+            'id': r['id'],
             'sender': r['sender'],
             'message': r['message'],
             'created_at': r['created_at'],

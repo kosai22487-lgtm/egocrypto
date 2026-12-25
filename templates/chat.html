@@ -59,19 +59,92 @@ function addMessageBubble(msg) {
     container.appendChild(row);
 }
 
+var userSeenAdminMsgKey = 'userSeenAdminChatMsgId';
+var userAudioCtx = null;
+
+function unlockUserAudio() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!userAudioCtx) userAudioCtx = new Ctx();
+    if (userAudioCtx.state === 'suspended') userAudioCtx.resume().catch(function(){});
+}
+document.addEventListener('pointerdown', unlockUserAudio);
+document.addEventListener('keydown', unlockUserAudio);
+
+function playUserBeep() {
+    unlockUserAudio();
+    if (!userAudioCtx) return;
+    var now = userAudioCtx.currentTime;
+    var osc = userAudioCtx.createOscillator();
+    var gain = userAudioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(987.77, now);
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(userAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+}
+
+function showUserChatBanner(text) {
+    var bar = document.getElementById('user-chat-alert-banner');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'user-chat-alert-banner';
+        bar.style.cssText = 'display:flex;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#0f172a;color:#f8fafc;border:1px solid #14b8a6;padding:10px 14px;border-radius:12px;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 12px 28px rgba(0,0,0,.45);font-size:13px;width:min(92vw,520px);';
+        bar.innerHTML = '<span id="user-chat-alert-text" style="font-weight:600;"></span><button type="button" id="user-chat-alert-ok" style="padding:4px 10px;border-radius:6px;border:none;background:#14b8a6;color:#042f2e;font-weight:700;cursor:pointer;">OK</button>';
+        document.body.appendChild(bar);
+        document.getElementById('user-chat-alert-ok').addEventListener('click', function() {
+            bar.style.display = 'none';
+        });
+    }
+    var txt = document.getElementById('user-chat-alert-text');
+    if (txt) txt.textContent = text;
+    bar.style.display = 'flex';
+}
+
+var lastRenderedSig = '';
 function loadUserChatMessages() {
     var container = document.getElementById('user-chat-messages');
-    container.innerHTML = WELCOME_HTML;
-    
-    fetch('/api/chat/messages')
+
+    fetch('/api/chat/messages', { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(messages) {
-            if (messages && messages.length > 0) {
-                // Clear welcome and show messages
+            if (!Array.isArray(messages)) return;
+
+            var maxAdminId = 0;
+            var latestAdminMsg = null;
+            messages.forEach(function(m) {
+                if (m && m.is_admin) {
+                    var mid = Number(m.id || 0);
+                    if (mid >= maxAdminId) {
+                        maxAdminId = mid;
+                        latestAdminMsg = m;
+                    }
+                }
+            });
+
+            var seenId = Number(localStorage.getItem(userSeenAdminMsgKey) || 0);
+            if (maxAdminId > 0 && seenId === 0) {
+                localStorage.setItem(userSeenAdminMsgKey, String(maxAdminId));
+                seenId = maxAdminId;
+            } else if (maxAdminId > seenId && latestAdminMsg) {
+                localStorage.setItem(userSeenAdminMsgKey, String(maxAdminId));
+                showUserChatBanner('Admin: ' + (latestAdminMsg.message || 'New message'));
+                playUserBeep();
+            }
+
+            var sig = messages.length + ':' + (messages.length ? (messages[messages.length - 1].id || messages[messages.length - 1].created_at) : '');
+            if (sig === lastRenderedSig) return;
+            lastRenderedSig = sig;
+
+            if (messages.length > 0) {
                 container.innerHTML = '';
                 messages.forEach(function(msg) { addMessageBubble(msg); });
+            } else {
+                container.innerHTML = WELCOME_HTML;
             }
-            // If no messages, welcome stays
             container.scrollTop = container.scrollHeight;
         })
         .catch(function(err) {
