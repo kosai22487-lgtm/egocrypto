@@ -1577,13 +1577,26 @@ function removeUnreadIndicator(userId) {
     async function fetchCounts() {
         try {
             const resp = await fetch('/api/admin/unread-counts', { cache: 'no-store' });
-            if (!resp.ok) return;
+            if (!resp.ok) {
+                window.__adminAlertDebug = { stage: 'http', status: resp.status };
+                const bar = ensureBanner();
+                bar.dataset.debugErr = 'HTTP ' + resp.status;
+                return;
+            }
             const data = await resp.json();
             if (data && data.success) {
+                window.__adminAlertDebug = { stage: 'ok', counts: data };
                 currentCounts = data;
                 updateBadges();
+            } else {
+                window.__adminAlertDebug = { stage: 'payload', data };
+                const bar = ensureBanner();
+                bar.dataset.debugErr = 'NO_SUCCESS';
             }
         } catch (e) {
+            window.__adminAlertDebug = { stage: 'catch', error: String(e) };
+            const bar = ensureBanner();
+            bar.dataset.debugErr = String(e);
             console.error('Unread counts error:', e);
         }
     }
