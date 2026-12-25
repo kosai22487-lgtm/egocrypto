@@ -911,8 +911,8 @@ def admin_approve_deposit(req_id):
     amount = req['amount']
     coin = req['coin']
     db_execute(conn, 'UPDATE users SET balance = balance + %s, usdt_balance = usdt_balance + %s WHERE id=%s', (amount, amount, user_id))
-    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + %s',
-                 (user_id, coin, amount, amount))
+    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = wallet_balances.balance + EXCLUDED.balance',
+                 (user_id, coin, amount))
     db_execute(conn, 'UPDATE deposit_requests SET status = %s WHERE id=%s', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
