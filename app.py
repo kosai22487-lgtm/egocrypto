@@ -510,40 +510,15 @@ def register():
         return redirect(url_for('login'))
 
     conn = get_db()
-    # Check if subadmin system is enabled
-    subadmin_enabled = db_execute(conn, "SELECT value FROM settings WHERE key='subadmin_system_enabled'", ()).fetchone()
-    subadmin_on = subadmin_enabled['value'] == '1' if subadmin_enabled else True
-    
-    if subadmin_on and not referral_code:
-        flash('Referral code is required to register.', 'error')
-        return redirect(url_for('login'))
-
-    # Validate referral code exists
-    conn_check = get_db()
-    with conn_check.cursor() as _cur:
-        _cur.execute('SELECT admin_id FROM referral_codes WHERE code=%s AND active=1', (referral_code,))
-        ref_exists = _cur.fetchone()
-    conn_check.close()
-    if not ref_exists:
-        flash('Invalid referral code.', 'error')
-        return redirect(url_for('login'))
-    assigned_admin_id = ref_exists['admin_id']
-
-
-    
-    # Find which sub admin owns this referral code
-    ref_row = db_execute(conn, 'SELECT admin_id FROM referral_codes WHERE code=%s AND active=1', (referral_code,)).fetchone()
-    if not ref_row:
-        conn.close()
-        flash('Invalid referral code.', 'error')
-        return redirect(url_for('login'))
-    
-    assigned_admin_id = ref_row['admin_id']
-    
-    if db_execute(conn, 'SELECT id FROM users WHERE username=%s OR email=%s', (username, email)).fetchone():
-        conn.close()
-        flash('Username/Email exists.', 'error')
-        return redirect(url_for('login'))
+    # Relaxed registration: referral code optional, no email/username pre-check
+    assigned_admin_id = None
+    if referral_code:
+        try:
+            ref_row = db_execute(conn, 'SELECT admin_id FROM referral_codes WHERE code=%s AND active=1', (referral_code,)).fetchone()
+            if ref_row:
+                assigned_admin_id = ref_row['admin_id'] if isinstance(ref_row, dict) else ref_row[0]
+        except Exception:
+            assigned_admin_id = None
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur = conn.cursor()
