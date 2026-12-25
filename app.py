@@ -370,7 +370,7 @@ def process_active_plans():
             elapsed_days = max(0, (effective_now - start_time).days)
             
             # Count credited days from transactions (not from total_income)
-            tx_count = db_execute(conn, "SELECT COUNT(*, ()) as cnt FROM transactions WHERE user_id=? AND type='daily_income' AND description LIKE ?", 
+            tx_count = db_execute(conn, "SELECT COUNT(*) as cnt FROM transactions WHERE user_id=? AND type='daily_income' AND description LIKE ?", 
                                     (plan['user_id'], f'%{plan["plan_name"]}%')).fetchone()['cnt']
             
             days_to_credit = max(0, min(elapsed_days - tx_count, total_days - tx_count))
@@ -900,7 +900,7 @@ def admin_approve_deposit(req_id):
     conn = get_db()
     admin_id = session.get('admin_user_id')
     admin_role = session.get('admin_role', 'admin')
-    req = db_execute(conn, 'SELECT * FROM deposit_requests WHERE id=? AND status=?', (req_id, 'pending')).fetchone()
+    req = db_execute(conn, 'SELECT * FROM deposit_requests WHERE id=%s AND status=%s', (req_id, 'pending')).fetchone()
     if not req:
         conn.close()
         return redirect(url_for('admin_dashboard'))
@@ -910,12 +910,12 @@ def admin_approve_deposit(req_id):
     user_id = req['user_id']
     amount = req['amount']
     coin = req['coin']
-    db_execute(conn, 'UPDATE users SET balance = balance + ?, usdt_balance = usdt_balance + ? WHERE id=?', (amount, amount, user_id))
-    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (?, ?, ?) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + ?',
+    db_execute(conn, 'UPDATE users SET balance = balance + %s, usdt_balance = usdt_balance + %s WHERE id=%s', (amount, amount, user_id))
+    db_execute(conn, 'INSERT INTO wallet_balances (user_id, coin, balance) VALUES (%s, %s, %s) ON CONFLICT(user_id, coin) DO UPDATE SET balance = balance + %s',
                  (user_id, coin, amount, amount))
-    db_execute(conn, 'UPDATE deposit_requests SET status = ? WHERE id=?', ('approved', req_id))
+    db_execute(conn, 'UPDATE deposit_requests SET status = %s WHERE id=%s', ('approved', req_id))
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)',
+    db_execute(conn, 'INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (%s, %s, %s, %s, %s)',
                  (user_id, 'deposit', amount, f'Deposit approved: {amount} {coin}', now))
     conn.commit()
     conn.close()
@@ -1169,7 +1169,7 @@ def api_withdraw_request():
         return jsonify({'success': False, 'message': 'Insufficient balance'})
 
     # Check for existing pending withdrawal
-    existing_pending = db_execute(conn, 'SELECT id FROM withdraw_requests WHERE user_id=? AND status="pending"', (current_user.id,)).fetchone()
+    existing_pending = db_execute(conn, 'SELECT id FROM withdraw_requests WHERE user_id=%s AND status=%s', (current_user.id, 'pending')).fetchone()
     if existing_pending:
         conn.close()
         return jsonify({'success': False, 'message': 'You already have a pending withdrawal request. Wait for admin approval first.'})
@@ -2272,15 +2272,15 @@ def api_admin_unread_counts():
 
     if admin_role == 'admin':
         max_user_id = db_execute(conn, 'SELECT MAX(id) as max_id FROM users').fetchone()['max_id'] or 0
-        pending_deposits = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM deposit_requests WHERE status="pending"').fetchone()['cnt']
-        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM withdraw_requests WHERE status="pending"').fetchone()['cnt']
-        max_chat_id = db_execute(conn, 'SELECT MAX(id, ()) as max_id FROM chat_messages').fetchone()['max_id'] or 0
+        pending_deposits = db_execute(conn, 'SELECT COUNT(*) as cnt FROM deposit_requests WHERE status=%s', ('pending',)).fetchone()['cnt']
+        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status=%s', ('pending',)).fetchone()['cnt']
+        max_chat_id = db_execute(conn, 'SELECT MAX(id) as max_id FROM chat_messages').fetchone()['max_id'] or 0
     else:
         # Sub-admin: only their assigned customers
-        max_user_id = db_execute(conn, 'SELECT MAX(u.id, ()) as max_id FROM users u WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
-        pending_deposits = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM deposit_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
-        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*, ()) as cnt FROM withdraw_requests WHERE status="pending" AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=?)', (admin_id,)).fetchone()['cnt']
-        max_chat_id = db_execute(conn, 'SELECT MAX(cm.id, ()) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=?', (admin_id,)).fetchone()['max_id'] or 0
+        max_user_id = db_execute(conn, 'SELECT MAX(u.id) as max_id FROM users u WHERE u.assigned_admin_id=%s', (admin_id,)).fetchone()['max_id'] or 0
+        pending_deposits = db_execute(conn, 'SELECT COUNT(*) as cnt FROM deposit_requests WHERE status=%s AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=%s)', ('pending', admin_id)).fetchone()['cnt']
+        pending_withdrawals = db_execute(conn, 'SELECT COUNT(*) as cnt FROM withdraw_requests WHERE status=%s AND user_id IN (SELECT id FROM users WHERE assigned_admin_id=%s)', ('pending', admin_id)).fetchone()['cnt']
+        max_chat_id = db_execute(conn, 'SELECT MAX(cm.id) as max_id FROM chat_messages cm JOIN users u ON cm.user_id = u.id WHERE u.assigned_admin_id=%s', (admin_id,)).fetchone()['max_id'] or 0
 
     conn.close()
     return jsonify({
