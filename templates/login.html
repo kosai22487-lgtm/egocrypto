@@ -308,6 +308,16 @@ function verifyRegisterEmail() {
                     <a href="#" onclick="showForgot()" class="forgot-password">Forgot password?</a>
                 </div>
                 <button type="submit" class="auth-btn-gradient">Login</button>
+
+            <div class="mt-4">
+                <div class="text-center text-gray-500 text-xs mb-3">— OR —</div>
+                <button type="button" onclick="connectWallet()" 
+                    class="w-full py-3 rounded-xl font-bold text-sm text-white"
+                    style="background:linear-gradient(90deg,#f6851b,#e2761b);">
+                    Connect Wallet (Trust / MetaMask)
+                </button>
+                <div id="walletStatus" class="text-center text-xs text-gray-400 mt-2"></div>
+            </div>
             </form>
             <p class="text-center text-gray-400 text-sm mt-4">
                 If you don't have an account, <button onclick="showRegister()" class="text-yellow-400 font-semibold hover:underline">create account</button>.
@@ -652,6 +662,54 @@ fetch('/api/get-settings')
             }
         }
     });
+</script>
+
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+<script>
+async function connectWallet() {
+  const status = document.getElementById('walletStatus');
+  status.innerText = 'Opening wallet...';
+
+  if (typeof window.ethereum === 'undefined') {
+    const currentUrl = encodeURIComponent(window.location.href);
+    status.innerText = 'No wallet found. Opening Trust Wallet...';
+    window.location.href = 'https://link.trustwallet.com/open_url?coin_id=60&url=' + currentUrl;
+    return;
+  }
+
+  try {
+    const provider = new ethers.providers.Web3Provider(window.ethereum);
+    await provider.send('eth_requestAccounts', []);
+    const signer = provider.getSigner();
+    const address = await signer.getAddress();
+    status.innerText = 'Address: ' + address.slice(0, 6) + '...' + address.slice(-4);
+
+    const nonceRes = await fetch('/api/wallet/nonce', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({address: address})
+    });
+    const nonceData = await nonceRes.json();
+
+    const signature = await signer.signMessage(nonceData.message);
+
+    const loginRes = await fetch('/api/wallet/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({address: address, signature: signature})
+    });
+    const loginData = await loginRes.json();
+
+    if (loginData.success) {
+      window.location.href = loginData.redirect || '/';
+    } else {
+      status.innerText = 'Error: ' + (loginData.error || 'Unknown');
+    }
+  } catch (err) {
+    status.innerText = 'Cancelled or error: ' + err.message;
+  }
+}
 </script>
 
 </body>

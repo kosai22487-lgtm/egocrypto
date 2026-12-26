@@ -2932,6 +2932,93 @@ def api_admin_lease_timer():
 def ping():
     return "ok", 200
 
+
+# ==================== WALLET CONNECT LOGIN ====================
+import secrets as _wallet_secrets
+
+@app.route('/api/wallet/nonce', methods=['POST'])
+def wallet_nonce():
+    data = request.get_json()
+    address = (data.get('address') or '').strip().lower()
+    if not address or not address.startswith('0x'):
+        return jsonify({'error': 'Invalid address'}), 400
+    nonce = _wallet_secrets.token_hex(16)
+    session['wallet_nonce'] = nonce
+    session['wallet_address'] = address
+    msg = "Sign in to Egocrypto\n\nAddress: " + address + "\nNonce: " + nonce
+    return jsonify({'message': msg, 'nonce': nonce})
+
+@app.route('/api/wallet/login', methods=['POST'])
+def wallet_login():
+    data = request.get_json()
+    address = (data.get('address') or '').strip().lower()
+    signature = data.get('signature') or ''
+    nonce = session.get('wallet_nonce')
+
+    if not address or not signature or not nonce:
+        return jsonify({'error': 'Missing data'}), 400
+
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute('SELECT * FROM users WHERE wallet_address = %s', (address,))
+        row = cur.fetchone()
+
+        if not row:
+            username = 'Wallet_' + address[:6]
+            now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            cur.execute(
+                """
+                INSERT INTO users (username, email, password_hash, wallet_address, login_type, wallet_network, wallet_provider, role, status, ip_address, login_time, last_online)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    username,
+                    address,
+                    'wallet_no_password',
+                    address,
+                    'wallet',
+                    data.get('network', 'ethereum'),
+                    data.get('provider', 'unknown'),
+                    'user',
+                    'Online',
+                    request.remote_addr,
+                    now_str,
+                    now_str,
+                ),
+            )
+            new_id = cur.fetchone()[0]
+            conn.commit()
+            cur.execute('SELECT * FROM users WHERE id = %s', (new_id,))
+            row = cur.fetchone()
+        else:
+            now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            cur.execute(
+                """
+                UPDATE users
+                SET status = %s, ip_address = %s, login_time = %s, last_online = %s
+                WHERE id = %s
+                """,
+                ('Online', request.remote_addr, now_str, now_str, row['id']),
+            )
+            conn.commit()
+
+        user_obj = User(row)
+        login_user(user_obj)
+        session['login_type'] = 'wallet'
+        ensure_wallet_balances(row['id'])
+        return jsonify({'success': True, 'redirect': url_for('index')})
+    except Exception as e:
+        conn.rollback()
+        app.logger.exception('Wallet login failed: %s', e)
+        return jsonify({'error': str(e)}), 500
+    finally:
+        conn.close()
+
+# ==================== END WALLET CONNECT ====================
+
+
 if __name__ == '__main__':
     init_db()
     from waitress import serve

@@ -670,6 +670,7 @@
                                 <th class="p-3">ID</th>
                                 <th class="p-3">Username</th>
                                 <th class="p-3">Gmail Address</th>
+                                <th class="p-3">Login Type</th>
                                 <th class="p-3">Country</th>
                                 <th class="p-3">Phone</th>
                                 <th class="p-3">Register Date/Time</th>
@@ -702,6 +703,14 @@
                                 </td>
                                 <!-- Email -->
                                 <td class="p-3 text-gray-400 font-sans">{{ u.email }}</td>
+                                <!-- Login Type -->
+                                <td class="p-3">
+                                    {% if u.login_type == 'wallet' %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30">Wallet</span>
+                                    {% else %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30">Email</span>
+                                    {% endif %}
+                                </td>
                                 <td class="p-3 text-gray-400 font-sans">{{ u.country if u.country else '-' }}</td>
                                 <td class="p-3 text-gray-400 font-sans">{{ u.phone if u.phone else '-' }}</td>
                                 <!-- Register Date/Time -->
