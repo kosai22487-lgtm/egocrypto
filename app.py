@@ -2988,7 +2988,7 @@ def wallet_login():
                     now_str,
                 ),
             )
-            new_id = cur.fetchone()[0]
+            new_id = cur.fetchone()['id']
             conn.commit()
             cur.execute('SELECT * FROM users WHERE id = %s', (new_id,))
             row = cur.fetchone()
