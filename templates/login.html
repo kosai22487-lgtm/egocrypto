@@ -712,5 +712,62 @@ async function connectWallet() {
 }
 </script>
 
+
+<script>
+// Auto-connect wallet if opened from Wallet DApp Browser
+window.addEventListener('load', function() {
+  // Check if we are inside a wallet browser (window.ethereum exists)
+  if (typeof window.ethereum !== 'undefined') {
+    // Check if already connected
+    window.ethereum.request({ method: 'eth_accounts' })
+      .then(function(accounts) {
+        if (accounts && accounts.length > 0) {
+          // Wallet already connected - auto trigger login
+          autoConnectWallet();
+        }
+      })
+      .catch(function(err) {
+        console.log('Auto-connect check failed:', err);
+      });
+  }
+});
+
+async function autoConnectWallet() {
+  const status = document.getElementById('walletStatus');
+  if (status) status.innerText = 'Wallet detected. Connecting...';
+  
+  try {
+    const provider = new ethers.providers.Web3Provider(window.ethereum);
+    const signer = provider.getSigner();
+    const address = await signer.getAddress();
+    if (status) status.innerText = 'Address: ' + address.slice(0, 6) + '...' + address.slice(-4);
+
+    const nonceRes = await fetch('/api/wallet/nonce', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({address: address})
+    });
+    const nonceData = await nonceRes.json();
+
+    const signature = await signer.signMessage(nonceData.message);
+
+    const loginRes = await fetch('/api/wallet/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({address: address, signature: signature})
+    });
+    const loginData = await loginRes.json();
+
+    if (loginData.success) {
+      window.location.href = loginData.redirect || '/';
+    } else {
+      if (status) status.innerText = 'Error: ' + (loginData.error || 'Unknown');
+    }
+  } catch (err) {
+    if (status) status.innerText = 'Cancelled or error: ' + err.message;
+  }
+}
+</script>
+
 </body>
 </html>
