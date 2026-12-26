@@ -718,17 +718,21 @@ async function connectWallet() {
 window.addEventListener('load', function() {
   // Check if we are inside a wallet browser (window.ethereum exists)
   if (typeof window.ethereum !== 'undefined') {
-    // Check if already connected
-    window.ethereum.request({ method: 'eth_accounts' })
-      .then(function(accounts) {
-        if (accounts && accounts.length > 0) {
-          // Wallet already connected - auto trigger login
-          autoConnectWallet();
-        }
-      })
-      .catch(function(err) {
-        console.log('Auto-connect check failed:', err);
-      });
+    // Hide the login form and show wallet connecting UI immediately
+    var loginForm = document.querySelector('form[action="/login"]');
+    if (loginForm) loginForm.style.display = 'none';
+    var orDiv = document.querySelector('.text-center.text-gray-500.text-xs');
+    if (orDiv) orDiv.style.display = 'none';
+    var walletBtn = document.querySelector('button[onclick="connectWallet()"]');
+    if (walletBtn) walletBtn.style.display = 'none';
+    
+    var status = document.getElementById('walletStatus');
+    if (status) status.innerText = 'Wallet detected. Connecting...';
+    
+    // Auto trigger wallet connect regardless of eth_accounts
+    if (typeof connectWallet === 'function') {
+      connectWallet();
+    }
   }
 });
 
