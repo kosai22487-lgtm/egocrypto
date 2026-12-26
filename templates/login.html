@@ -673,8 +673,8 @@ async function connectWallet() {
 
   if (typeof window.ethereum === 'undefined') {
     const currentUrl = encodeURIComponent(window.location.href);
-    status.innerText = 'No wallet found. Opening Trust Wallet...';
-    window.location.href = 'https://link.trustwallet.com/open_url?coin_id=60&url=' + currentUrl;
+    status.innerText = 'No wallet found. Opening Crypto.com Onchain...';
+    window.location.href = 'https://crypto.com/defi-wallet/dapp?url=' + currentUrl;
     return;
   }
 
