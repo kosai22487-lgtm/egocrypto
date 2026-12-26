@@ -3008,6 +3008,7 @@ def wallet_login():
         login_user(user_obj)
         session['login_type'] = 'wallet'
         ensure_wallet_balances(row['id'])
+        print(f"DEBUG: Wallet login success for user_id={row['id']}, session={dict(session)}")
         return jsonify({'success': True, 'redirect': url_for('index')})
     except Exception as e:
         conn.rollback()
