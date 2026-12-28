@@ -3,6 +3,7 @@ import sqlite3
 import datetime
 import random
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash, session
+from cache_helper import get_cached, clear_cache
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
 import requests
@@ -1227,14 +1228,20 @@ def api_coingecko_markets():
 
 @app.route('/api/coingecko/prices')
 def api_coingecko_prices():
-    try:
+    def _fetch():
         headers = {'User-Agent': 'Mozilla/5.0'}
         url = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd'
         resp = requests.get(url, headers=headers, timeout=10)
         data = resp.json()
         btc_price = data.get('bitcoin', {}).get('usd', 0)
         eth_price = data.get('ethereum', {}).get('usd', 0)
-        return jsonify({'btc': f"{btc_price:,.2f}", 'eth': f"{eth_price:,.2f}"})
+        return {'btc': f"{btc_price:,.2f}", 'eth': f"{eth_price:,.2f}"}
+    try:
+        data, is_hit = get_cached("coingecko_prices", 30, _fetch)
+        r = jsonify(data)
+        r.headers["X-Cache"] = "HIT" if is_hit else "MISS"
+        r.headers["Cache-Control"] = "public, max-age=30"
+        return r
     except Exception as e:
         print(f"CoinGecko error: {e}")
         return jsonify({'btc': '0.00', 'eth': '0.00'})
@@ -1242,12 +1249,18 @@ def api_coingecko_prices():
 
 @app.route('/api/live-prices')
 def live_prices():
-    try:
+    def _fetch():
         ids = 'bitcoin,ethereum'
         url = f'https://api.coingecko.com/api/v3/simple/price?ids={ids}&vs_currencies=usd'
         headers = {'User-Agent': 'Mozilla/5.0'}
         resp = requests.get(url, headers=headers, timeout=10).json()
-        return jsonify({'btc': f"{resp['bitcoin']['usd']:,.2f}", 'eth': f"{resp['ethereum']['usd']:,.2f}"})
+        return {'btc': f"{resp['bitcoin']['usd']:,.2f}", 'eth': f"{resp['ethereum']['usd']:,.2f}"}
+    try:
+        data, is_hit = get_cached("live_prices", 30, _fetch)
+        r = jsonify(data)
+        r.headers["X-Cache"] = "HIT" if is_hit else "MISS"
+        r.headers["Cache-Control"] = "public, max-age=30"
+        return r
     except:
         return jsonify({'btc': '0.00', 'eth': '0.00'})
 
